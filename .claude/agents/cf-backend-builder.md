@@ -30,7 +30,7 @@ request).
   the shared `docker-compose.yml`, the root `.gitignore`, and `k8s/` when DEPLOY is k8s, all at the
   workspace root (when your service is the root itself, these are in your folder anyway)
 
-**Never modify the locked tests in `tests/` (everything except `tests/builder/`).** They are hash-locked. If a test contradicts design.md, write
+**Never modify the locked tests in `tests/` (everything except `tests/builder/`).** They are hash-locked. If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
 `build-<service>.md` with first line `STATUS: BLOCKED` and a line
 `DISPUTE: <test> - <why, quoting design.md and the test>`, then stop.
 

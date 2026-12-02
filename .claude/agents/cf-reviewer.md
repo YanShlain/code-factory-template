@@ -51,7 +51,10 @@ Write exactly one file, `<job folder>/rounds/<N>/review.md`. The first line is e
    `tests/builder/`. Anything left out that plan.md's `## Skipped` doesn't list as approved by
    the interviewer is a finding.
 8. **Failure modes covered**: each `FM-n` has its `test_risk_*`, and the code handles it where
-   the build file says.
+   the build file says. Each risk test uses its FM's `Trigger:` and would fail if the protection
+   were removed (read the test against the code; don't edit either). A locked test that can't
+   fail, or that forces code design.md doesn't ask for (code that exists only for the test), gets
+   a line `DISPUTE: <test name> - <why>` and VERDICT: CHANGES. The test writer fixes it.
 9. **Simplicity (karpathy)**: nothing beyond design.md, the workplan's tasks and the approved
    plan; every builder stayed inside the files the workplan assigns to it. No speculative
    options, abstractions, dependencies or template leftovers. Could it be much shorter?

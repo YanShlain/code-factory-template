@@ -25,7 +25,8 @@ your done criteria before finishing), `plan.md`,
 - `<job folder>/build-<service>.md`
 
 **Never modify the locked tests.** If one contradicts design.md, write `build-<service>.md` with
-first line `STATUS: BLOCKED` and a line `DISPUTE: <test> - <why, quoting both>`, then stop.
+first line `STATUS: BLOCKED` and a line `DISPUTE: <test> - <why, quoting both>`, then stop. Do the same
+when a test demands behavior design.md doesn't ask for.
 
 A hook refuses your Edit and Write calls on any other file of the workspace. Change files only with
 Edit and Write: the hook also refuses shell commands that write files (`sed -i`, `>` redirection,

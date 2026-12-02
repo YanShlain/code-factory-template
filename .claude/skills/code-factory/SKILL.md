@@ -37,7 +37,7 @@ them.
 | `/code-factory approve [job]` | Approve the plan |
 | `/code-factory followup [job] <change request>` | Any change to requirements or behavior on a finished job (e.g. an interviewer's new scenario). Goes through intake and plan approval again |
 | `/code-factory regate [job]` | The user edited code by hand (no requirement change): gate + review + report again |
-| `/code-factory package [job]` | Optional: build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job |
+| `/code-factory package [job]` | Build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job. Runs by itself when DEPLOY is docker or k8s |
 | `/code-factory reject <job> <reason>` | Drop a job |
 | `/code-factory dashboard` | Open the progress board |
 
@@ -63,8 +63,9 @@ On the first run in a session:
 - check `uv --version`; for fullstack jobs also `node --version` and `npm --version`. The gate also
   needs Playwright's Chromium: it installs it the first time, so warn the user that the first
   fullstack gate on a machine may download it
-- Docker is only needed for the optional package check: check `docker info` when the user asks
-  for it
+- Docker is needed for the package check (required when DEPLOY is docker or k8s, else on
+  request): when intake sets DEPLOY docker|k8s, check `docker info` early and tell the user to
+  start Docker Desktop before the build ends
 
 ## Workspace layout
 
@@ -162,12 +163,13 @@ Repeat until the action is `ask-user` or `stop`:
      run the same command again; no browser → tell the user what it printed, stop, and run it again
      when they say it's fixed. For a new fullstack job the gate ends with
      locked browser tests of the whole running app; screenshots are in `rounds/N/e2e/`.
-   - `package` (only after the user asked for it): run the printed command.
+   - `package` (DEPLOY docker|k8s, or the user asked): run the printed command.
      - Exit 0 → `advance <job> done`.
      - Exit 1 → `advance <job> build` (the fix runs through gate → review → report, then the
        loop prints `start-package` to check the containers again).
-     - Exit 2 (BLOCKED) → `advance <job> done`, and tell the user what to fix in their
-       environment (start Docker Desktop, enable Kubernetes) before asking again.
+     - Exit 2 (BLOCKED) → `advance <job> done`, tell the user what to fix in their
+       environment (start Docker Desktop, enable Kubernetes), and **stop the loop**: don't run
+       `start-package` again until they say it's fixed.
    - `start-package`: run the printed command, then continue the loop.
 3. If an agent reports that a Write was refused (e.g. "return findings as text") and gives the
    file content in its reply, save that content **verbatim** to the path it names, then
@@ -188,6 +190,7 @@ Repeat until the action is `ask-user` or `stop`:
 | tests | `TESTS: ...` | `build` (locks all test files by hash, checks the red phase) |
 | build | every builder `READY` | `gate` |
 | build | a builder `BLOCKED` with a DISPUTE | `tests` (the test writer rules on it) |
+| review | `VERDICT: CHANGES` with a `DISPUTE:` line (a locked test that can't fail or forces test-only code) | `tests` (new round; the test writer rules on it, then the builders fix the rest of the review) |
 | build | a builder `BLOCKED` without a dispute | `needs-human` |
 | review | `REVIEW: PASS ...` | `report` |
 | review | `REVIEW: CHANGES ...` | `build` (next round). If a finding needs the user's decision, ask before you advance, so the builders start with the answer |
@@ -211,7 +214,7 @@ refused again, stop and show the user the refusal.
   review, and links to README.md, docs/<job>/, and the code. Remind the user they can edit
   critical spots by hand and run `/code-factory regate`, and that `/code-factory package` checks
   the containers if the interviewer wants to see them running.
-- **package** (on request): run `job.py package <job>` (refused unless the job is done and
+- **package** (on request, or by itself when DEPLOY is docker|k8s): run `job.py package <job>` (refused unless the job is done and
   unchanged since the gate), then run the loop.
 - **needs-human**: show decision.md and the last failure, in short. When the user gives
   direction, save it verbatim and run `job.py resume <job> <build|tests|spec> --file <tmp>`.

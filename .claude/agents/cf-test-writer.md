@@ -36,7 +36,10 @@ Python test name prefixes (the factory checks that each required one exists):
   headers and error bodies.
 - `test_risk_*`: **exactly one per `FM-n` in design.md's Failure Modes**. The
   docstring starts with the id, e.g. `"""FM-3: two concurrent writers on the same unique key."""`.
-  Make each one adversarial:
+  Use the FM's `Trigger:` exactly and assert its `Expect:`; never invent a milder trigger. Ask
+  yourself: would this test fail if the protection were missing? If not, it protects nothing.
+  Don't write tests for generic server crashes on odd input: the gate fuzzes every API for 5xx
+  and hangs. Make each one adversarial:
   - concurrency: real threads hitting the API at the same time, asserting exactly one succeeds
     and the others get the documented error
   - hostile or invalid input: rejected by the server with the documented status, and nothing
@@ -96,7 +99,8 @@ Also run ruff on your Python tests (browser tests included). Never run the Playw
 browser tests run at the gate. React tests run from the first gate, after the builder installs
 dependencies.
 
-On a DISPUTE from a builder, re-read design.md:
+On a DISPUTE from a builder (build-*.md) or the reviewer (the last round's review.md), re-read
+design.md:
 - If the test misstated the design, fix it and add a `## Dispute resolution` section to
   tests.md (which test changed and why).
 - If the test is right, keep it and explain.

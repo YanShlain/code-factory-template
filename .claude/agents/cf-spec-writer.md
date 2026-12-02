@@ -51,8 +51,13 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   how each is blocked.
 - `## Failure Modes`: numbered `FM-1`, `FM-2`, ... Each is a concrete way the system can go
   wrong (concurrent writes, invalid or hostile input, missing or expired data, protocol/caching
-  surprises, dependency down), with the expected behavior. The test writer writes one
-  `test_risk_*` per failure mode.
+  surprises, dependency down). Each has two lines the test writer turns directly into one
+  `test_risk_*`:
+  - `Trigger:` the exact input or condition that causes it (a concrete request, payload, value or
+    sequence, e.g. "two POSTs with the same key at the same time"), one that really causes it
+    when the protection is missing.
+  - `Expect:` what an outside observer sees when it is handled (status code, response time limit,
+    stored state afterwards).
 - `## Scaling`: behavior at the agreed load. Which component saturates first, and the fix (cache,
   replicas, batching, sharding, async work).
 - `## Deployment`: local run commands per service; Docker (a Dockerfile per service plus

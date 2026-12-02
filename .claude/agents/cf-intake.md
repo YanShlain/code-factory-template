@@ -79,6 +79,9 @@ SERVICES: <name:type list; types python (both kinds) and react (fullstack only),
 STORAGE: sqlite | json | none | <other store the user asked for>
 DEPLOY: local | docker | k8s
 ```
+DEPLOY `docker` or `k8s` makes the container check required before the job is done. Use `local`
+only when the brief doesn't ask for containers, or the interviewer approved skipping them (then
+list it under `## Skipped` in plan.md).
 
 Then:
 - `## Original brief`: a pointer to `brief.md` (do not copy it).

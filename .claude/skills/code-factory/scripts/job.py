@@ -16,7 +16,7 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
   job.py answer <job> --file F         needs-info/approve-plan -> intake, with the user's reply
   job.py followup <job> --file F       change request on a finished job -> intake (new version)
   job.py regate <job>                  after the user's own code edits: gate + review again
-  job.py package <job>                 optional: check the containers of a done job
+  job.py package <job>                 check the containers of a done job (runs by itself when DEPLOY is docker|k8s)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
   job.py restore <job>                 put back approved docs that were changed after their lock
   job.py reject <job> --reason TEXT
@@ -80,7 +80,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "tests": {"build"},
     "build": {"gate", "tests", "needs-human"},
     "gate": {"review", "build", "needs-human"},
-    "review": {"report", "build", "needs-human"},
+    "review": {"report", "build", "tests", "needs-human"},
     "report": {"done"},
     "done": set(),  # left only by the followup, regate and package commands
     "package": {"done", "build"},  # optional, started on a done job by 'job.py package'
@@ -154,7 +154,7 @@ def missing_headings(path: Path, headings: list[str]) -> list[str]:
     return [h for h in headings if h not in text]
 
 
-def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str) -> None:
+def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build") -> None:
     job["round"] += 1
     if job["round"] > CONFIG["max_rounds"]:
         job["stage"] = "needs-human"
@@ -164,8 +164,19 @@ def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str) -> None:
             encoding="utf-8",
         )
     else:
-        job["stage"] = "build"
-        log(job, frm, "build", reason)
+        job["stage"] = to
+        log(job, frm, to, reason)
+
+
+def too_many_disputes(dd: Path, job: dict[str, Any]) -> bool:
+    """Count a dispute of the locked tests; past the limit the user decides."""
+    job["disputes"] = job.get("disputes", 0) + 1
+    if job["disputes"] <= MAX_DISPUTES:
+        return False
+    (dd / "decision.md").write_text(
+        f"NEEDS-HUMAN\n\nThe acceptance tests were disputed {job['disputes']} times. See the build-*.md "
+        "files, the last review.md and tests.md.\n", encoding="utf-8")
+    return True
 
 
 def parse_services(text: str, kind: str, root: Path, existing: bool) -> list[dict[str, str]]:
@@ -361,6 +372,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             job["difficulty"] = diff
             job["title"] = header_value(req, "TITLE") or job.get("title", job["id"])
             job["deploy"] = (header_value(req, "DEPLOY") or "local").lower()
+            if job["deploy"] in ("docker", "k8s"):  # containers were asked for: done hands over to the package check
+                job["repackage"] = True
             job["stack"] = header_value(req, "STACK")
             job["services"] = parse_services(header_value(req, "SERVICES"), kind, root.resolve(), is_existing(job))
             job["storage"] = check_storage(req)
@@ -397,12 +410,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         elif to == "tests":
             if not any(t.lstrip().startswith("STATUS: BLOCKED") and "DISPUTE:" in t for t in texts.values()):
                 raise Refused("moving back to tests needs a build file with 'STATUS: BLOCKED' and a 'DISPUTE:' line")
-            job["disputes"] = job.get("disputes", 0) + 1
-            if job["disputes"] > MAX_DISPUTES:
+            if too_many_disputes(dd, job):
                 to = "needs-human"
-                (dd / "decision.md").write_text(
-                    f"NEEDS-HUMAN\n\nThe builders disputed the acceptance tests {job['disputes']} times. "
-                    "See the build-*.md files and tests.md.\n", encoding="utf-8")
         elif to == "needs-human" and not any(t.lstrip().startswith("STATUS: BLOCKED") for t in texts.values()):
             raise Refused("needs-human from build requires a build file with 'STATUS: BLOCKED'")
 
@@ -435,6 +444,16 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if verdict != "VERDICT: CHANGES":
                 raise Refused("review -> build needs 'VERDICT: CHANGES'")
             bump_round(root, job, frm, f"review requested changes in round {job['round']}")
+            return
+        elif to == "tests":  # a locked test that can't fail, or that forces test-only code
+            text = review.read_text(encoding="utf-8") if review.exists() else ""
+            if verdict != "VERDICT: CHANGES" or not re.search(r"^DISPUTE: ", text, re.MULTILINE):
+                raise Refused("review -> tests needs 'VERDICT: CHANGES' and a 'DISPUTE: <test> - <why>' line")
+            if too_many_disputes(dd, job):
+                job["stage"] = "needs-human"
+                log(job, frm, "needs-human", "test dispute limit reached")
+                return
+            bump_round(root, job, frm, f"review disputes a locked test in round {job['round']}", to="tests")
             return
         elif to == "needs-human":  # builders can't fix a misread requirement; the user decides
             if verdict != "VERDICT: MISREAD":
@@ -734,7 +753,10 @@ def cmd_next(args: argparse.Namespace) -> None:
             if (prev / f).exists():
                 ctx.append(f"Fix what {prev / f} reports.")
     if stage == "tests" and job.get("disputes"):
-        ctx.append("A builder disputes a test: read the build file(s) in the job folder and decide.")
+        prev = round_dir(root, job, job["round"] - 1) / "review.md"
+        by_review = prev.exists() and re.search(r"^DISPUTE: ", prev.read_text(encoding="utf-8"), re.MULTILINE)
+        ctx.append(f"The reviewer disputes a test: read the DISPUTE lines in {prev} and decide." if by_review
+                   else "A builder disputes a test: read the build file(s) in the job folder and decide.")
     prompt = header + (" " + " ".join(ctx) if ctx else "")
 
     if stage == "build":
