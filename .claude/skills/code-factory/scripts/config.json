@@ -138,6 +138,10 @@
   "pytest_timeout_seconds": 120,
   "step_timeout_seconds": 600,
   "smoke_timeout_seconds": 20,
+  "fuzz_package": "schemathesis==4.34.4",
+  "fuzz_examples": 50,
+  "fuzz_request_timeout_seconds": 2,
+  "fuzz_timeout_seconds": 180,
   "models": {
     "intake": "sonnet",
     "spec": {

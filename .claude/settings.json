@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/skills/code-factory/scripts/checks.py\" --agent-hook",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/skills/code-factory/scripts/checks.py\"; [ -f \"$f\" ] || exit 0; python \"$f\" --agent-hook",
             "timeout": 30
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/skills/code-factory/scripts/checks.py\" --agent-hook",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/skills/code-factory/scripts/checks.py\"; [ -f \"$f\" ] || exit 0; python \"$f\" --agent-hook",
             "timeout": 600
           }
         ]

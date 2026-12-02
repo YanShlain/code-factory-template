@@ -24,13 +24,13 @@ and every file the prompt tells you to fix (previous round's checks/review/packa
 request).
 
 ## You may write
-- everything in your service folder except `tests/`
+- everything in your service folder except `tests/` (but `tests/builder/` is yours)
 - `<job folder>/build-<service>.md`
 - if your service is the first Python service listed in requirements.md's SERVICES line, also
   the shared `docker-compose.yml`, the root `.gitignore`, and `k8s/` when DEPLOY is k8s, all at the
   workspace root (when your service is the root itself, these are in your folder anyway)
 
-**Never modify files in `tests/`.** They are hash-locked. If a test contradicts design.md, write
+**Never modify the locked tests in `tests/` (everything except `tests/builder/`).** They are hash-locked. If a test contradicts design.md, write
 `build-<service>.md` with first line `STATUS: BLOCKED` and a line
 `DISPUTE: <test> - <why, quoting design.md and the test>`, then stop.
 
@@ -52,9 +52,14 @@ redirecting command output to `/tmp` or `$TEMP`.
   writing `pyproject.toml` and running `uv sync`.
 - Code in `app/`, ASGI app at `app.main:app`, `GET /healthz` returning 200.
 - The gate runs from the service folder: `uv sync`,
-  `uv run ruff check --select E,F,W,B,UP,SIM --line-length 100 .`,
+  `uv run ruff check --select E,F,W,B,UP,SIM --line-length 100 --extend-exclude .claude,factory .`,
   `uv run mypy --strict app tests`, `uv run pytest -q`, then boots
-  `uv run uvicorn app.main:app` and calls `/healthz`.
+  `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
+  (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
+  documented 4xx; never disable `/openapi.json`.
+- Your own unit tests go in `tests/builder/test_internal_*.py` (not locked, run by the gate): one per
+  design.md failure mode that the locked tests can't reach from outside (recovery after a failed
+  start, retries, cleanup). Keep them few and fast.
 - For a fullstack job the gate also starts all services together and runs the locked browser
   tests in `e2e/` at the workspace root (never modify them). It sets `DATA_DIR` (keep every stored
   file under it, default `data/`) and `<SERVICE>_URL` for each service (the only way to find

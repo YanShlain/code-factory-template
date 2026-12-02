@@ -47,7 +47,9 @@ Write exactly one file, `<job folder>/rounds/<N>/review.md`. The first line is e
 6. **UI states** (fullstack): every async action has loading, success and error states, with
    readable errors and no lost input. The screenshots show a usable page.
 7. **No test gaming**: no hard-coded outputs, no branching on test inputs, no test-only code
-   paths.
+   paths. Each failure mode the locked tests can't reach has a builder test in
+   `tests/builder/`. Anything left out that plan.md's `## Skipped` doesn't list as approved by
+   the interviewer is a finding.
 8. **Failure modes covered**: each `FM-n` has its `test_risk_*`, and the code handles it where
    the build file says.
 9. **Simplicity (karpathy)**: nothing beyond design.md, the workplan's tasks and the approved

@@ -119,9 +119,14 @@ def code_files(root: Path, job: dict[str, Any]) -> list[Path]:
     return [p for p in files if dd not in p.resolve().parents and p.resolve() not in root_docs]
 
 
+BUILDER_TESTS = "builder"  # tests/builder/: the builder's own unit tests, not locked
+
+
 def is_test_file(path: Path, svc_type: str) -> bool:
+    """A locked acceptance test (path relative to its service folder)."""
     if svc_type == "python":
-        return path.suffix == ".py" and "tests" in path.parts
+        parts = path.parts
+        return path.suffix == ".py" and "tests" in parts and BUILDER_TESTS not in parts[parts.index("tests"):-1]
     return bool(re.search(r"\.test\.tsx?$", path.name))
 
 

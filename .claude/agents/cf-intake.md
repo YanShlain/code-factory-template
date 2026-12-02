@@ -101,6 +101,10 @@ Then:
 - Build order and test strategy (which failure modes get risk tests).
 - How it will be run (local commands; Docker/compose; k8s only if DEPLOY is k8s).
 - Out of scope.
+- `## Skipped`: each thing a production version would have that this build leaves out to save
+  time (e.g. containers, auth, browser tests, pagination), one line each with the reason and
+  `approved by the interviewer` or `proposed: ask the interviewer`. Nothing is skipped silently:
+  ask about every proposed skip in `## Questions` and mark it approved only after the answer.
 
 Keep it short: the user reads it aloud in about a minute.
 

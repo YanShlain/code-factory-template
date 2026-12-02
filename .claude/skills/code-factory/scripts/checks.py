@@ -21,9 +21,10 @@ Modes (run from the workspace root):
   checks.py                    Legacy whole-project mode (ruff, mypy, pytest on src/ + tests/).
 
 Gate steps: files exist, test lock, forbidden patterns, then per service:
-  python: uv sync, ruff, mypy --strict app tests, pytest
+  python: uv sync, ruff, mypy --strict app tests, pytest, smoke boot (GET /healthz), contract fuzz
+          (schemathesis against /openapi.json: no 5xx, no hang)
   react:  npm ci|install, npm run typecheck, npm test, npm run build
-and a smoke boot of every python service (GET /healthz).
+and, for a fullstack job, the browser tests against all services running together.
 
 Existing-repo jobs (layout "existing") keep the repo's own toolchain: per service, the gate runs
 the steps declared in docs/<job>/checks.json (locked with the tests) from the service's folder,
@@ -134,7 +135,8 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
     for name, cmd, timeout in (
         ("uv sync", [uv, "sync", "--quiet"], None),
         ("ruff", [uv, "run", "--quiet", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
-                  "--line-length", str(CONFIG["ruff_line_length"]), "."], None),
+                  "--line-length", str(CONFIG["ruff_line_length"]),
+                  "--extend-exclude", ".claude,factory", "."], None),  # a root service holds the factory too
         ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache), "app", "tests"], None),
         ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--durations=5"],
          CONFIG["pytest_timeout_seconds"]),
@@ -195,9 +197,12 @@ def service_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[
     missing = [f"{svc['name']}/{f}" for f in need if not (d / f).exists()]
     if missing:
         return [(f"{svc['name']}: files exist", False, f"missing: {missing}")]
-    if svc["type"] == "python":
-        return python_service_steps(root, job, d, svc["name"])
-    return react_service_steps(d, svc["name"])
+    if svc["type"] == "react":
+        return react_service_steps(d, svc["name"])
+    steps = python_service_steps(root, job, d, svc["name"])
+    if all(ok for _, ok, _ in steps):  # part of the service's own checks: the builder's hook runs it too
+        steps += smoke_boot(root, job, svc, fuzz=True)
+    return steps
 
 
 def free_port() -> int:
@@ -218,7 +223,9 @@ def kill_tree(proc: subprocess.Popen[bytes]) -> None:
         proc.kill()
 
 
-def smoke_boot(root: Path, job: dict[str, Any], svc: dict[str, str]) -> Step:
+def smoke_boot(root: Path, job: dict[str, Any], svc: dict[str, str], fuzz: bool = False) -> list[Step]:
+    """Start the service with empty storage and call its health path; with fuzz, then attack its
+    OpenAPI contract with generated requests while it runs."""
     d = svc_dir(root, job, svc)
     port = free_port()
     cmd = [tool("uv"), "run", "--quiet", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)]
@@ -226,47 +233,83 @@ def smoke_boot(root: Path, job: dict[str, Any], svc: dict[str, str]) -> Step:
     if is_existing(job):  # the repo's own start command and health path, from checks.json
         smoke = declared(root, job, svc)["smoke"]
         cmd, path, env = resolve_cmd(smoke["cmd"], port), smoke["path"], {**ENV, **smoke.get("env", {})}
-    proc = subprocess.Popen(cmd, cwd=d, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    url = f"http://127.0.0.1:{port}{path}"
+    name = f"{svc['name']}: smoke boot"
+    # ignore_cleanup_errors: Windows may still hold a database file open right after the kill
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        log = Path(tmp) / "server.log"
+        (Path(tmp) / "data").mkdir()
+        with log.open("wb") as out:
+            proc = subprocess.Popen(cmd, cwd=d, env={**env, "DATA_DIR": str(Path(tmp) / "data")},
+                                    stdout=out, stderr=subprocess.STDOUT)
+        try:
+            detail = wait_healthy(f"http://127.0.0.1:{port}{path}", proc)
+            if detail:
+                return [(name, False, f"`{' '.join(cmd)}` did not answer GET {path} with 200 within "
+                         f"{CONFIG['smoke_timeout_seconds']}s: {detail}\n--- server log\n{read_tail(log, 20)}")]
+            steps: list[Step] = [(name, True, f"GET {path} -> 200 on port {port}")]
+            if fuzz:
+                steps.append(fuzz_step(svc, port, Path(tmp), log))
+            return steps
+        finally:
+            kill_tree(proc)
+
+
+def read_tail(path: Path, n: int) -> str:
+    return tail(path.read_text(encoding="utf-8", errors="replace"), n) if path.exists() else ""
+
+
+def wait_healthy(url: str, proc: subprocess.Popen[bytes]) -> str:
+    """'' once url answers 200, else why not."""
     deadline = time.monotonic() + CONFIG["smoke_timeout_seconds"]
     detail = "no response"
-    try:
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                detail = f"server exited with code {proc.returncode}"
-                break
-            try:
-                with urllib.request.urlopen(url, timeout=2) as r:
-                    if r.status == 200:
-                        return (f"{svc['name']}: smoke boot", True, f"GET {path} -> 200 on port {port}")
-                    detail = f"GET {path} -> {r.status}"
-            except OSError as e:
-                detail = str(e)
-            time.sleep(0.5)
-    finally:
-        kill_tree(proc)
-    return (f"{svc['name']}: smoke boot", False,
-            f"`{' '.join(cmd)}` did not answer GET {path} with 200 within "
-            f"{CONFIG['smoke_timeout_seconds']}s: {detail}")
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return f"server exited with code {proc.returncode}"
+        try:
+            with urllib.request.urlopen(url, timeout=2) as r:
+                if r.status == 200:
+                    return ""
+                detail = f"GET {url} -> {r.status}"
+        except OSError as e:
+            detail = str(e)
+        time.sleep(0.5)
+    return detail
+
+
+def uv_fuzz() -> list[str]:
+    """uv run with the pinned contract fuzzer, outside any project."""
+    return [tool("uv"), "run", "--quiet", "--no-project", "--with", CONFIG["fuzz_package"], "schemathesis"]
+
+
+def fuzz_step(svc: dict[str, str], port: int, tmp: Path, log: Path) -> Step:
+    """Schemathesis reads the running app's /openapi.json and sends generated requests (edge values,
+    wrong types, odd encodings, sequences of calls). Any 5xx or a request slower than the timeout fails.
+    The seed is fixed, so every round sends the same requests."""
+    name = f"{svc['name']}: contract fuzz"
+    work = tmp / "fuzz"  # schemathesis keeps its example database in the working folder
+    work.mkdir()
+    started = time.monotonic()
+    code, out = run([*uv_fuzz(), "run", f"http://127.0.0.1:{port}/openapi.json", "--checks", "not_a_server_error",
+                     "--max-examples", str(CONFIG["fuzz_examples"]), "--seed", "1", "--workers", "2",
+                     "--request-timeout", str(CONFIG["fuzz_request_timeout_seconds"]), "--max-failures", "3"],
+                    work, CONFIG["fuzz_timeout_seconds"])
+    if code != 0:
+        found = re.search(r"^=+ (ERRORS|FAILURES) =+$", out, re.M)
+        report = out[found.start():] if found else out  # skip the progress output before it
+        details, _, summary = report.partition("SUMMARY ====")  # keep checks.md's excerpt on the details
+        report = re.sub(r"Need more help\?\n.*\n", "", details).rstrip("= \n") + "\n" + tail(summary, 1)
+        server = [ln for ln in read_tail(log, 400).splitlines() if not ln.startswith("INFO:")]
+        out = ("Generated requests broke the service: a 5xx, or no answer within "
+               f"{CONFIG['fuzz_request_timeout_seconds']} s. Fix the code, not the requests (reproduce them "
+               "against your own server: the port below was temporary). The service must serve its OpenAPI "
+               f"schema at /openapi.json.\n{report}\n--- server log, last error lines\n" + "\n".join(server[-8:]))
+    return timed(name, code, out, started)
 
 
 def uv_e2e() -> list[str]:
     """uv run with the pinned browser-test packages, outside any project."""
     return [tool("uv"), "run", "--quiet", "--no-project",
             *[a for pkg in CONFIG["e2e_packages"] for a in ("--with", pkg)]]
-
-
-def wait_for(url: str, proc: subprocess.Popen[bytes]) -> bool:
-    deadline = time.monotonic() + CONFIG["smoke_timeout_seconds"]
-    while time.monotonic() < deadline and proc.poll() is None:
-        try:
-            with urllib.request.urlopen(url, timeout=2) as r:
-                if r.status == 200:
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.3)
-    return False
 
 
 def e2e_step(root: Path, job: dict[str, Any]) -> Step:
@@ -302,7 +345,7 @@ def e2e_step(root: Path, job: dict[str, Any]) -> Step:
                     procs.append(subprocess.Popen(cmd, cwd=svc_dir(root, job, s), stdout=log,
                                                   stderr=subprocess.STDOUT, env={**env, "DATA_DIR": str(data)}))
                 ready = urls[s["name"]] + ("/healthz" if s["type"] == "python" else "/")
-                if not wait_for(ready, procs[-1]):
+                if wait_healthy(ready, procs[-1]):
                     return fail(f"service '{s['name']}' did not answer {ready} with 200 within "
                                 f"{CONFIG['smoke_timeout_seconds']}s")
             code, out = run([*uv_e2e(), "pytest", ".", "-q", "--tb=short", "-rN", "-p", "no:cacheprovider",
@@ -356,9 +399,9 @@ def gate_services(root: Path, job: dict[str, Any], only: str | None = None, smok
         if not all(ok for _, ok, _ in s):
             return steps
     if smoke and not only:
-        for svc in services(job):
-            if svc["type"] == "python" and (not is_existing(job) or "smoke" in declared(root, job, svc)):
-                steps.append(smoke_boot(root, job, svc))
+        for svc in services(job):  # a new job's services boot inside their own checks (service_steps)
+            if svc["type"] == "python" and is_existing(job) and "smoke" in declared(root, job, svc):
+                steps += smoke_boot(root, job, svc)
                 if not steps[-1][1]:
                     return steps
         if e2e_files(root, job):
@@ -425,6 +468,11 @@ def cmd_job(job_id: str) -> None:
         print(f"[gate] BLOCKED: approved docs changed after they were locked: {changed}. Put them back with "
               f"'job.py restore {job_id}'.", file=sys.stderr)
         sys.exit(2)
+    if not is_existing(job) and any(s["type"] == "python" for s in services(job)):
+        code, out = run([*uv_fuzz(), "--version"], root)  # downloads it once; offline is the environment's fault
+        if code != 0:
+            print(f"[gate] BLOCKED: could not prepare the contract fuzzer.\n{tail(out, 20)}", file=sys.stderr)
+            sys.exit(2)
     if e2e_files(root, job):  # a missing browser is the environment's fault: don't burn a build round on it
         code, out = run([*uv_e2e(), "playwright", "install", "chromium"], root)
         if code != 0:
