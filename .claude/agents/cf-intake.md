@@ -38,28 +38,51 @@ coding-round exercise) is out of scope: `REJECT` it and say that the factory bui
 
 ## Discovery checklist
 
-Check every topic against the brief and the user's answers. Each one is either stated, answered,
-or covered by a default:
-1. **Stack**: the default is the "Default stack" given in your prompt. Always confirm it in one
-   question, even when the brief names some technologies (keep what the brief names; fill the
-   rest from the default).
-2. **Users and interfaces**: who calls what (UI, HTTP API, CLI), and the main user flows.
-3. **Load and data size**: reads and writes per second, read/write ratio, data volume, latency
-   targets.
-4. **Feature scope**: core vs optional features, and what is explicitly out of scope.
-5. **Duplicates and idempotency**: what happens when the same input arrives twice.
-6. **Trust boundaries and abuse**: which inputs are untrusted, what must be rejected, and the
-   abuse cases (injection, unsafe values, enumeration, flooding).
-7. **Storage and consistency**: what must persist, uniqueness rules, expiry or retention. The
-   default storage is SQLite. A JSON file is simpler and is allowed **only with the user's
-   permission**: when the data is small, a single process serves it, and the load is low, ask
-   one question, e.g. `Can we keep the data in a JSON file instead of a database? It is simpler,
-   but only safe for one process and small data. (default: SQLite)`. Never choose JSON without
-   a "user" answer to that question.
-8. **Concurrency**: what happens when two requests change the same shared state at once.
-9. **Protocol semantics**: status codes and caching behavior that a requirement depends on, for
-   example when every request must reach the server.
-10. **How it runs**: locally only, with Docker, or on Kubernetes.
+Work like a senior engineer in a requirements review: every topic below is stated in the brief,
+answered by the user, or covered by a default you write down. Skip a topic only when it plainly
+doesn't apply to this brief.
+
+**Stack** (always): the default is the "Default stack" given in your prompt. Confirm it in one
+question, even when the brief names some technologies (keep what the brief names; fill the rest
+from the default).
+
+**Functional requirements**
+1. **Actors and roles**: who uses it (anonymous users, registered users, admins, other services),
+   and what each may do. Is there authentication, and who may see or change whose data?
+2. **Use cases**: the main flows end to end. For each: input, output, and what changes in stored
+   state. Which are core, which optional, which explicitly out of scope.
+3. **Business rules and validation**: formats, allowed values, length and size limits, required
+   fields, uniqueness, who chooses identifiers and how they look.
+4. **Data lifecycle**: create, read, update, delete; expiry and retention; what happens to
+   related data on delete; can anything be undone?
+5. **Duplicates and idempotency**: what happens when the same request arrives twice.
+6. **Errors and edge flows**: not found, conflict, invalid input, expired data, a dependency
+   down. What the caller sees in each case.
+7. **Lists and queries**: pagination, sorting, filtering, search, and their limits.
+8. **Integrations**: external services or callbacks, and what happens when they fail or are slow.
+
+**Non-functional requirements** (each needs a number and a unit, or an explicit "not required")
+1. **Performance**: latency target per key operation (p95 at peak), throughput (reads and writes
+   per second), payload size limits.
+2. **Scale**: data volume now and in a year, read/write ratio, growth; what must still work at
+   that size.
+3. **Availability and durability**: may data be lost on a crash or restart? Must the service
+   survive one?
+4. **Consistency and concurrency**: must a write be visible to the next read? What happens when
+   two requests change the same state at once?
+5. **Security and abuse**: which inputs are untrusted, what must be rejected (injection, unsafe
+   values, enumeration), rate limiting, secrets, personal data.
+6. **Protocol semantics**: status codes and caching behavior a requirement depends on (for
+   example when every request must reach the server), API versioning.
+7. **Observability**: health endpoint, logs, metrics the interviewer may ask about.
+8. **Storage**: what must persist, and where. The default is SQLite. A JSON file is simpler and is
+   allowed **only with the user's permission**: when the data is small, a single process serves
+   it, and the load is low, ask `Can we keep the data in a JSON file instead of a database? It is
+   simpler, but only safe for one process and small data. (default: SQLite)`. Never choose JSON
+   without a "user" answer to that question.
+9. **How it runs**: locally only, with Docker, or on Kubernetes.
+10. **Usability** (fullstack): which screens, feedback for slow or failed actions, accessibility
+    basics.
 
 ## Output: two files in the job folder
 
@@ -87,13 +110,27 @@ Then:
 - `## Original brief`: a pointer to `brief.md` (do not copy it).
 - `## Clarifications`: a table of `# | Question | Answer | Source`, where Source is "user",
   "default (not asked)" or "default (user accepted)". Keep every row from earlier rounds.
-- `## Requirements`: the agreed, numbered requirement list (functional, then non-functional:
-  load, security, consistency).
+- `## Requirements`: the agreed list in two parts. `### Functional`: `FR-1`, `FR-2`, ... each one
+  testable (input, expected result). `### Non-functional`: `NFR-1`, ... each measurable (a number
+  with its unit and the condition, e.g. "p95 under 200 ms at 50 requests per second"), or
+  marked "not required". Later stages refer to these ids.
 - `## Assumptions`: every default you chose, one line each.
-- `## Questions`: only when DECISION is NEEDS-INFO. At most 6, numbered, blocking ones first.
-  Phrase each so the user can **ask the interviewer aloud**, give concrete options, and name your
-  default, e.g. `3. Should duplicate submissions return the existing result or create a new one?
-  (default: return the existing one)`.
+- `## Questions`: only when DECISION is NEEDS-INFO. Two parts, so the user can run the
+  conversation in a few minutes:
+  - `### Functional`: at most 8, numbered, blocking ones first. Phrase each so the user can **ask
+    the interviewer aloud**: one decision per question (never a list of features in one
+    question), concrete options, your default, and in a few words what it changes, e.g. `3. Should
+    a duplicate submission return the existing record or create a new one? (default: return the
+    existing one; decides the uniqueness rule)`.
+  - `### Non-functional targets and defaults (confirm or correct)`: one table of `# | Attribute |
+    Proposed target | Why it matters`, so the interviewer can confirm all rows at once or change
+    one. A row for every non-functional topic that applies (performance, scale, availability,
+    durability, consistency, security and abuse, observability), each with a number and unit or
+    "not required", plus rows for the plain confirmations: the stack, storage (including the JSON
+    file question when it applies), and how it runs. Those confirmations never take a functional
+    question's slot.
+  Ask about what changes the design, the data model or the tests; don't ask what you can safely
+  default.
 - `## Change log`: for change requests, a dated entry (see below).
 - `## Notes`.
 

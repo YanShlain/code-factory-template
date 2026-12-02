@@ -35,6 +35,23 @@ Dockerfile                         docker-compose.yml
 docs/<job>/   the factory's documents: requirements, plan, design, tests, reviews, walkthrough
 ```
 
+## How it works
+
+| Stage | What happens | What you see |
+|---|---|---|
+| Intake | Requirement discovery: up to 8 functional questions to ask the interviewer aloud (one decision each, with a default and what it changes), plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs) | `requirements.md` with numbered `FR-n` and measurable `NFR-n` |
+| Plan | You approve the plan. Anything left out to save time is listed under `## Skipped`, approved by the interviewer | `plan.md` |
+| Spec | Design doc citing every `FR`/`NFR`; each failure mode states its exact trigger and expected result | `design.md`, `workplan.md` |
+| Tests | Acceptance and risk tests written before the code, checked to fail, then hash-locked | `tests.md` |
+| Build | One builder per service, in parallel. Builders may add their own unit tests in `tests/builder/` | `build-<service>.md` |
+| Gate | Lint, strict types, all tests, a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
+| Review | Independent check against the brief, a critical-logic list for you to audit, and an audit of the risk tests; a test that can't fail goes back to the test writer | `rounds/N/review.md` |
+| Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are rewritten every cycle | `walkthrough.md` |
+| Containers | Docker Compose (and Kubernetes if asked) start once; required when the requirements ask for containers | `rounds/N/package.md` |
+
+A change request (`/code-factory followup`) goes through intake and plan approval again; your own
+code edits are re-checked with `/code-factory regate`.
+
 Algorithm puzzles are out of scope for the factory. Solve those in a plain Claude Code chat in the
 same repo; `CLAUDE.md` still applies.
 
@@ -50,8 +67,10 @@ same repo; `CLAUDE.md` still applies.
 | `docs/INTERVIEW.md` | Interview checklist |
 
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Node.js 20+ for full-stack jobs,
-`ruff`, `mypy` and `pytest` (`python -m pip install --user ruff mypy pytest`), and Docker only for
-the optional container check.
+`ruff`, `mypy` and `pytest` (`python -m pip install --user ruff mypy pytest`), and Docker when the
+job runs in containers. The gate downloads its contract fuzzer
+([Schemathesis](https://schemathesis.readthedocs.io)) and, for full-stack jobs, a browser on
+first use.
 
 ## License
 

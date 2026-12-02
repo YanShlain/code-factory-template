@@ -203,8 +203,9 @@ refused again, stop and show the user the refusal.
 
 ## Ending and waiting states
 
-- **needs-info**: show `## Questions` from requirements.md exactly as numbered, with their
-  defaults, and one line of the draft plan. These are questions **for the user to ask the
+- **needs-info**: show `## Questions` from requirements.md exactly as written: the numbered
+  functional questions with their defaults, then the non-functional targets table. Add one line
+  of the draft plan. These are questions **for the user to ask the
   interviewer**. When they reply, write the reply verbatim to a temp file in your scratchpad, run
   `job.py answer <job> --file <tmp>`, and run the loop.
 - **approve-plan**: show plan.md and the Assumptions from requirements.md, briefly. On approval,

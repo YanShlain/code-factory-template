@@ -494,6 +494,10 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         if not readme.exists() or ref not in readme.read_text(encoding="utf-8").replace("\\", "/"):
             raise Refused(f"README.md is missing or does not mention {ref}")
         check_agent_docs(root, job, ref)
+        docs = [walk, readme, root / "CLAUDE.md", *[p for p in [root / "AGENTS.md"] if p.exists()]]
+        stale = [p.name for p in docs if p.stat().st_mtime < job.get("report_started", 0)]
+        if stale:  # each cycle (first build, followup, regate) must leave the docs current
+            raise Refused(f"not updated in this report stage: {stale}; the explainer rewrites them every cycle")
         unchanged_since_gate(root, job)
 
     if to == "spec" and frm in ("intake", "approve-plan"):
@@ -501,6 +505,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         lock_docs(root, job, "approve-plan")
     elif frm in LOCKED_DOCS and to != "rejected" and frm != "approve-plan":
         lock_docs(root, job, frm)
+    if to == "report":
+        job["report_started"] = dt.datetime.now().timestamp() - 1  # 1 s slack for coarse file times
     log(job, frm, to)
     job["stage"] = to
 

@@ -64,6 +64,11 @@ whole file with this project's README.
 
 ## 3. `AGENTS.md` and `CLAUDE.md` (workspace root)
 
+Every cycle (the first build, a change request, a regate after the user's own edits) ends here,
+so rewrite walkthrough.md, README.md, AGENTS.md (if present) and CLAUDE.md each time, bringing
+them up to date with what this version and round changed. The factory refuses to finish the job
+if one of them wasn't written in this stage.
+
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
 added. It must mention `docs/<job>`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
 add it if missing and keep the rest.
