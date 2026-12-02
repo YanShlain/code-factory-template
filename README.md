@@ -22,6 +22,10 @@ approve the plan.
 
 [docs/INTERVIEW.md](docs/INTERVIEW.md) is the checklist for before, during and after the interview.
 
+To use the factory in other repos too, install it into `~/.claude` with
+`python .claude/skills/code-factory/install-global.py`. A personal skill wins over a repo's
+own copy of the same name, so run it again after you change the factory here.
+
 ## What it builds
 
 Small applications, backend only or full stack. The default stack is Python with FastAPI and uv,

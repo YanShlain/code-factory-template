@@ -31,7 +31,11 @@ Python test name prefixes (the factory checks that each required one exists):
 - `test_example_*`: every Example scenario, with Given/When/Then comments.
 - `test_edge_*`: every Boundary and Trap scenario.
 - `test_perf_*`: inputs at the agreed maximum, built outside the timed region, asserting the
-  design's budget.
+  design's budget. Time only the app's own work: one in-process client created once and reused,
+  a warm-up first, then time just the calls (never create apps, clients or threads inside the
+  timed region). Measure once per module and share the result between tests that need it. A
+  laptop under load is noisy: the measurement must leave the harness's own cost far below the
+  budget.
 - `test_api_*`: the external interface end to end, including status codes,
   headers and error bodies.
 - `test_risk_*`: **exactly one per `FM-n` in design.md's Failure Modes**. The

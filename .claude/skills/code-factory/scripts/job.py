@@ -156,7 +156,7 @@ def missing_headings(path: Path, headings: list[str]) -> list[str]:
 
 def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build") -> None:
     job["round"] += 1
-    if job["round"] > CONFIG["max_rounds"]:
+    if job["round"] - job.get("round_base", 0) > CONFIG["max_rounds"]:  # counted since the last resume
         job["stage"] = "needs-human"
         log(job, frm, "needs-human", f"round limit {CONFIG['max_rounds']} reached: {reason}")
         (docs_dir(root, job["id"]) / "decision.md").write_text(
@@ -407,6 +407,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 raise Refused(f"not READY yet: {not_ready}")
             if tests_sha(root, job) != job.get("tests_sha"):
                 raise Refused("acceptance tests changed after they were locked; builders may not edit tests")
+            if f"{source_sha(root, job)}:{job.get('tests_sha')}" == job.get("failed_gate"):
+                raise Refused("the code and tests are exactly what failed the last gate: change the code, or "
+                              "raise a DISPUTE (STATUS: BLOCKED) when a test is wrong or flaky")
         elif to == "tests":
             if not any(t.lstrip().startswith("STATUS: BLOCKED") and "DISPUTE:" in t for t in texts.values()):
                 raise Refused("moving back to tests needs a build file with 'STATUS: BLOCKED' and a 'DISPUTE:' line")
@@ -427,6 +430,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         elif to == "build":
             if gate != "GATE: FAIL":
                 raise Refused("gate -> build needs a 'GATE: FAIL' checks.md for this round")
+            job["failed_gate"] = f"{header_value(checks, 'SOURCE_SHA')}:{header_value(checks, 'TESTS_SHA')}"
             bump_round(root, job, frm, f"gate failed in round {job['round']}")
             return
 
@@ -900,7 +904,9 @@ def cmd_resume(args: argparse.Namespace) -> None:
     if args.stage not in TRANSITIONS["needs-human"] - {"rejected"}:
         raise Refused("resume to build, tests or spec")
     dst = copy_note(root, job, "feedback", args.file)
-    job["round"] = 1
+    job["round"] += 1  # keep counting so earlier rounds' reports stay; the round limit restarts here
+    job["round_base"] = job["round"] - 1
+    job.pop("failed_gate", None)  # the user decided what happens next
     job["disputes"] = 0
     log(job, "needs-human", args.stage, f"human note {dst.name}")
     job["stage"] = args.stage

@@ -45,6 +45,9 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
 - If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
+- Never finish a round with the code unchanged after a failing gate (the factory refuses it).
+  When a timing test fails, or passes with little margin, and your hot path is already minimal,
+  the measurement is the problem: raise a DISPUTE naming what the test times, don't re-run.
 
 ## Conventions the gate relies on
 - A uv project: `pyproject.toml` with runtime deps (FastAPI and what the design needs) and a dev
