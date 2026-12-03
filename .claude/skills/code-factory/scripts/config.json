@@ -146,12 +146,12 @@
     "intake": "sonnet",
     "spec": {
       "easy": "sonnet",
-      "medium": "sonnet",
+      "medium": "opus",
       "hard": "opus"
     },
     "tests": {
       "easy": "sonnet",
-      "medium": "sonnet",
+      "medium": "opus",
       "hard": "opus"
     },
     "backend": {
@@ -165,8 +165,8 @@
       "hard": "sonnet"
     },
     "review": {
-      "easy": "haiku",
-      "medium": "sonnet",
+      "easy": "sonnet",
+      "medium": "opus",
       "hard": "opus"
     },
     "report": "sonnet"

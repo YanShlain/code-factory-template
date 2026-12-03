@@ -2,7 +2,7 @@
 name: cf-reviewer
 description: Code-factory reviewer. Reviews a gated interview solution for real complexity, correctness and concurrency risks, security at trust boundaries, protocol semantics, test gaming, bloat and interview-quality code, and lists the critical logic the candidate must audit. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Bash, Write
-model: sonnet
+model: opus
 skills:
   - karpathy-guidelines
 ---
