@@ -119,11 +119,11 @@ def code_files(root: Path, job: dict[str, Any]) -> list[Path]:
     return [p for p in files if dd not in p.resolve().parents and p.resolve() not in root_docs]
 
 
-BUILDER_TESTS = "builder"  # tests/builder/: the builder's own unit tests, not locked
+BUILDER_TESTS = "builder"  # tests/builder/: the builder's own unit tests, not in the baseline
 
 
 def is_test_file(path: Path, svc_type: str) -> bool:
-    """A locked acceptance test (path relative to its service folder)."""
+    """An acceptance test in the baseline (path relative to its service folder)."""
     if svc_type == "python":
         parts = path.parts
         return path.suffix == ".py" and "tests" in parts and BUILDER_TESTS not in parts[parts.index("tests"):-1]
@@ -159,9 +159,27 @@ def manifest_sha(m: dict[str, str]) -> str:
 
 def tests_sha(root: Path, job: dict[str, Any]) -> str:
     m = manifest(root, [p for p in test_files(root, job) if p.exists()])
-    if is_existing(job):  # the gate commands are locked together with the tests
+    if is_existing(job):  # the gate commands are part of the tests baseline
         m[CHECKS_FILE] = sha256(docs_dir(root, job["id"]) / CHECKS_FILE)
     return manifest_sha(m)
+
+
+def tests_manifest(root: Path, job: dict[str, Any]) -> dict[str, str]:
+    """Each test file (and an existing repo's checks.json) by its path from the root, with its hash."""
+    files = [p for p in test_files(root, job) if p.exists()]
+    checks = docs_dir(root, job["id"]) / CHECKS_FILE
+    if is_existing(job) and checks.exists():
+        files.append(checks)
+    return manifest(root, files)
+
+
+def changed_tests(root: Path, job: dict[str, Any]) -> list[str]:
+    """Test files added, changed or removed since the baseline (paths from the root)."""
+    if not job.get("tests_sha") or tests_sha(root, job) == job["tests_sha"]:
+        return []
+    before: dict[str, str] = job.get("tests_manifest", {})
+    now = tests_manifest(root, job)
+    return sorted(k for k in set(now) | set(before) if now.get(k) != before.get(k))
 
 
 def source_sha(root: Path, job: dict[str, Any]) -> str:

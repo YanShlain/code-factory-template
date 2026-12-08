@@ -47,14 +47,14 @@ Write exactly one file, `<job folder>/rounds/<N>/review.md`. The first line is e
 6. **UI states** (fullstack): every async action has loading, success and error states, with
    readable errors and no lost input. The screenshots show a usable page.
 7. **No test gaming**: no hard-coded outputs, no branching on test inputs, no test-only code
-   paths. Each failure mode the locked tests can't reach has a builder test in
+   paths. Each failure mode the acceptance tests can't reach has a builder test in
    `tests/builder/`. Anything left out that plan.md's `## Skipped` doesn't list as approved by
    the interviewer is a finding.
 8. **Failure modes covered**: each `FM-n` has its `test_risk_*`, and the code handles it where
    the build file says. Each risk test uses its FM's `Trigger:` and would fail if the protection
-   were removed (read the test against the code; don't edit either). A locked test that can't
-   fail, or that forces code design.md doesn't ask for (code that exists only for the test), gets
-   a line `DISPUTE: <test name> - <why>` and VERDICT: CHANGES. The test writer fixes it.
+   were removed (read the test against the code; don't edit either). An acceptance test that
+   can't fail, or that forces code design.md doesn't ask for (code that exists only for the test),
+   gets a line `DISPUTE: <test name> - <why>` and VERDICT: CHANGES. cf-arbiter decides on it.
 9. **Simplicity (karpathy)**: nothing beyond design.md, the workplan's tasks and the approved
    plan; every builder stayed inside the files the workplan assigns to it. No speculative
    options, abstractions, dependencies or template leftovers. Could it be much shorter?

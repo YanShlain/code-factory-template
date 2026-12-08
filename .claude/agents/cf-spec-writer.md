@@ -101,7 +101,7 @@ scope. First line `WORKPLAN: <title>`. Sections (job.py refuses the file if one 
   k8s/) have one named owner.
 - `## Interfaces`: what each task depends on from another one (endpoints, request and response
   shapes, environment variables, ports), pointing to the design.md section that defines it.
-- `## Order`: what runs first and what runs in parallel. Tests come first and are locked; then
+- `## Order`: what runs first and what runs in parallel. Tests come first and become the baseline; then
   all service tasks run in parallel against design.md.
 - `## Done criteria`: per task, the checks that prove it is done: which tests pass (by name or
   prefix, including the `test_risk_*` per `FM-n`) and which gate steps succeed.

@@ -303,7 +303,7 @@ const CODE_EXT = /\.(py|tsx?|jsx?|css|html|json|toml|ya?ml|md|cfg|ini|txt)$|(^|\
 const COLUMNS = [
   { label: 'Intake', who: 'cf-intake · you', stages: ['intake', 'needs-info', 'approve-plan'] },
   { label: 'Spec', who: 'cf-spec-writer', stages: ['spec'] },
-  { label: 'Tests', who: 'cf-test-writer · lock', stages: ['tests'] },
+  { label: 'Tests', who: 'cf-test-writer · baseline', stages: ['tests'] },
   { label: 'Build', who: 'builders · gate', stages: ['build', 'gate'] },
   { label: 'Review', who: 'cf-reviewer', stages: ['review'] },
   { label: 'Report', who: 'cf-explainer · docs', stages: ['report'] },
@@ -412,7 +412,7 @@ function card(job, rounds) {
     diff ? `<span class="diff-${esc(diff)}">${esc(diff)}</span>` : '',
     live ? `<span title="time in current stage">${esc(job.stage)} ${fmtMin(inStage)}</span>` : '',
     job.test_count ? `<span>${esc(job.test_count)} tests</span>` : '',
-    job.tests_sha ? '<span title="acceptance tests hash-locked">🔒</span>' : '',
+    job.tests_sha ? '<span title="acceptance tests baseline">🔒</span>' : '',
     `<span>${elapsed(job)}</span>`,
   ].join('')
   const hint = human ? '/code-factory resume ' + esc(job.id)

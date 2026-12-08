@@ -19,6 +19,9 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
   job.py package <job>                 check the containers of a done job (runs by itself when DEPLOY is docker|k8s)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
   job.py restore <job>                 put back approved docs that were changed after their lock
+  job.py approve-tests <job> [--user]  apply cf-arbiter's (or the user's) approval of a test change or dispute
+  job.py reject-tests <job> [--user]   apply a rejection: put the baseline tests back, or a dispute -> build
+  job.py precommit                     git pre-commit hook: refuse staged test changes not yet reviewed
   job.py reject <job> --reason TEXT
   job.py status [job]                  table of jobs, or one job's details
   job.py latest                        id of the most recently updated job
@@ -47,6 +50,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     SCRIPTS,
     changed_docs,
     changed_since,
+    changed_tests,
     code_root,
     docs_dir,
     e2e_files,
@@ -65,6 +69,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     state_dir,
     svc_dir,
     test_files,
+    tests_manifest,
     tests_sha,
     write_baseline,
     write_file_list,
@@ -97,6 +102,11 @@ AGENT_FOR_STAGE = {
 }
 
 LIVE_STAGES = {"intake", "spec", "tests", "build", "gate", "review", "package", "report"}
+# After the tests stage, a change to the test files waits for cf-arbiter (and maybe the user).
+REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package"}
+ADJUSTMENTS = "ADJUSTMENTS.md"
+ARBITER = "arbiter.md"
+HOOK_MARK = "# code-factory pre-commit"
 MAX_DISPUTES = 2
 SERVICE_RE = re.compile(r"^([a-z][a-z0-9-]*)\s*:\s*([a-z]+)(?:\s*@\s*(\S+))?$")  # name:type[@path]
 
@@ -169,7 +179,7 @@ def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str =
 
 
 def too_many_disputes(dd: Path, job: dict[str, Any]) -> bool:
-    """Count a dispute of the locked tests; past the limit the user decides."""
+    """Count a dispute of the acceptance tests; past the limit the user decides."""
     job["disputes"] = job.get("disputes", 0) + 1
     if job["disputes"] <= MAX_DISPUTES:
         return False
@@ -234,7 +244,100 @@ def run_quiet(cmd: list[str], cwd: Path) -> tuple[int, str]:
     return res.returncode, (res.stdout + res.stderr)
 
 
-# ---------------------------------------------------------------- tests lock
+# ---------------------------------------------------------------- tests baseline
+
+def set_baseline(root: Path, job: dict[str, Any]) -> None:
+    """The tests baseline: hash, file list and a copy of each file (to undo a rejected change)."""
+    files = tests_manifest(root, job)
+    job["tests_sha"] = tests_sha(root, job)
+    job["tests_files"] = [rel for rel in files if not rel.startswith(f"{CONFIG['docs_dir']}/")]
+    job["tests_manifest"] = files
+    job["tests_locked_at"] = now()
+    keep = state_dir(root, job["id"]) / "baseline-tests"
+    shutil.rmtree(keep, ignore_errors=True)
+    for rel in files:
+        (keep / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, keep / rel)
+
+
+def tests_changed(root: Path, job: dict[str, Any]) -> bool:
+    return job["stage"] in REVIEWED_STAGES and bool(changed_tests(root, job))
+
+
+def open_dispute(job: dict[str, Any]) -> bool:
+    return job["stage"] == "tests" and bool(job.get("open_dispute")) and not job.get("dispute_decision")
+
+
+def arbiter_headers(root: Path, job: dict[str, Any]) -> dict[str, str]:
+    p = round_dir(root, job) / ARBITER
+    return {k: header_value(p, k) for k in ("DECISION", "SUBJECT", "TESTS_SHA", "USER")}
+
+
+def arbiter_decision(root: Path, job: dict[str, Any], subject: str) -> str | None:
+    """cf-arbiter's decision on the current change or dispute (the user's, if they decided), or None
+    when there is none or it was made for other test files."""
+    h = arbiter_headers(root, job)
+    if not h["DECISION"] or h["SUBJECT"] != subject:
+        return None
+    if subject == "change" and h["TESTS_SHA"] != tests_sha(root, job):
+        return None
+    return h["USER"] or h["DECISION"]
+
+
+def check_adjustment(root: Path, job: dict[str, Any], user: bool) -> None:
+    """Every test decision needs a new ADJUSTMENTS.md entry; a user decision, a '- User:' line in it."""
+    p = docs_dir(root, job["id"]) / ADJUSTMENTS
+    text = p.read_text(encoding="utf-8") if p.exists() else ""
+    count = len(re.findall(r"^## ", text, re.M))
+    if count <= job.get("adjustments_seen", 0):
+        raise Refused(f"add an entry for this test change to {p} first")
+    last = text[text.rfind("\n## "):]
+    if user and not re.search(r"^- User:", last, re.M):
+        raise Refused(f"the last entry in {p.name} needs a '- User:' line with the user's decision")
+    job["adjustments_seen"] = count
+
+
+def tests_decision(root: Path, job: dict[str, Any], want: str, user: bool) -> str:
+    """Check that cf-arbiter (or, with --user, the user) decided `want`; returns the subject."""
+    if tests_changed(root, job):
+        subject = "change"
+    elif open_dispute(job):
+        subject = "dispute"
+    else:
+        raise Refused("no test change or test dispute is waiting for a decision")
+    arb = round_dir(root, job) / ARBITER
+    decision = arbiter_decision(root, job, subject)
+    if decision is None:
+        raise Refused(f"no current cf-arbiter decision in {arb}; run 'job.py next {job['id']}'")
+    if user:
+        if arbiter_headers(root, job)["DECISION"] != "TO-USER":
+            raise Refused("--user is only for a decision that cf-arbiter sent to the user (DECISION: TO-USER)")
+    elif decision != want:
+        raise Refused(f"{arb.name} says '{decision}', not '{want}'")
+    check_adjustment(root, job, user)
+    if user:
+        with arb.open("a", encoding="utf-8") as f:
+            f.write(f"\nUSER: {want}\n")
+    return subject
+
+
+def restore_tests(root: Path, job: dict[str, Any]) -> list[str]:
+    """Put the baseline test files back; the rejected versions are kept in the state folder."""
+    sd = state_dir(root, job["id"])
+    keep, bad = sd / "baseline-tests", sd / "rejected-tests" / dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    changed = changed_tests(root, job)
+    for rel in changed:
+        cur = root / rel
+        if cur.exists():
+            (bad / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(cur, bad / rel)
+        if rel in job.get("tests_manifest", {}):
+            cur.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(keep / rel, cur)
+        else:
+            cur.unlink()
+    return changed
+
 
 def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
     dd, sd = docs_dir(root, job["id"]), code_root(root, job)
@@ -285,7 +388,7 @@ def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
     if existing:
         red_phase_existing(root, job)
     elif any((svc_dir(root, job, s) / "app").exists() for s in svcs if s["type"] == "python"):
-        job["red_phase"] = "skipped: implementation already exists (re-lock after a dispute or change request)"
+        job["red_phase"] = "skipped: implementation already exists (new baseline after a dispute or change request)"
     else:
         # Not the browser tests: they fail without a browser plugin anyway, which would prove nothing.
         unit = [str(p) for p in py_tests if p not in e2e]
@@ -295,17 +398,17 @@ def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
         job["red_phase"] = f"confirmed for Python tests (pytest exit {code}) at {now()}" + (
             "; UI and browser tests run from the first gate (the builders install the dependencies)"
             if any(s["type"] == "react" for s in svcs) else "")
-    job["tests_sha"] = tests_sha(root, job)
-    job["tests_files"] = [p.resolve().relative_to(root).as_posix() for p in all_files]
+    set_baseline(root, job)
     job["test_count"] = len(names)
-    job["tests_locked_at"] = now()
+    job.pop("open_dispute", None)
+    job.pop("dispute_decision", None)
 
 
 def red_phase_existing(root: Path, job: dict[str, Any]) -> None:
     """Existing repo: this version's new or changed Python tests must fail before the build,
     run with the repo's own environment (uv when the service has a pyproject.toml)."""
     if job.get("tests_sha"):
-        job["red_phase"] = "skipped: re-lock after a dispute (the build already started)"
+        job["red_phase"] = "skipped: new baseline after a dispute (the build already started)"
         return
     failed: list[str] = []
     for s in services(job):
@@ -406,7 +509,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if not_ready:
                 raise Refused(f"not READY yet: {not_ready}")
             if tests_sha(root, job) != job.get("tests_sha"):
-                raise Refused("acceptance tests changed after they were locked; builders may not edit tests")
+                raise Refused("test files differ from the baseline; builders may not edit tests. Run "
+                              f"'job.py next {job['id']}': cf-arbiter reviews the change")
             if f"{source_sha(root, job)}:{job.get('tests_sha')}" == job.get("failed_gate"):
                 raise Refused("the code and tests are exactly what failed the last gate: change the code, or "
                               "raise a DISPUTE (STATUS: BLOCKED) when a test is wrong or flaky")
@@ -415,6 +519,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 raise Refused("moving back to tests needs a build file with 'STATUS: BLOCKED' and a 'DISPUTE:' line")
             if too_many_disputes(dd, job):
                 to = "needs-human"
+            else:
+                job["open_dispute"] = True  # cf-arbiter rules on it before the test writer runs
+                job.pop("dispute_decision", None)
         elif to == "needs-human" and not any(t.lstrip().startswith("STATUS: BLOCKED") for t in texts.values()):
             raise Refused("needs-human from build requires a build file with 'STATUS: BLOCKED'")
 
@@ -449,7 +556,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 raise Refused("review -> build needs 'VERDICT: CHANGES'")
             bump_round(root, job, frm, f"review requested changes in round {job['round']}")
             return
-        elif to == "tests":  # a locked test that can't fail, or that forces test-only code
+        elif to == "tests":  # a test that can't fail, or that forces test-only code
             text = review.read_text(encoding="utf-8") if review.exists() else ""
             if verdict != "VERDICT: CHANGES" or not re.search(r"^DISPUTE: ", text, re.MULTILINE):
                 raise Refused("review -> tests needs 'VERDICT: CHANGES' and a 'DISPUTE: <test> - <why>' line")
@@ -457,7 +564,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 job["stage"] = "needs-human"
                 log(job, frm, "needs-human", "test dispute limit reached")
                 return
-            bump_round(root, job, frm, f"review disputes a locked test in round {job['round']}", to="tests")
+            job["open_dispute"] = True
+            job.pop("dispute_decision", None)
+            bump_round(root, job, frm, f"review disputes a test in round {job['round']}", to="tests")
             return
         elif to == "needs-human":  # builders can't fix a misread requirement; the user decides
             if verdict != "VERDICT: MISREAD":
@@ -598,7 +707,10 @@ def check_agent_docs(root: Path, job: dict[str, Any], must_mention: str = "") ->
 
 
 def unchanged_since_gate(root: Path, job: dict[str, Any]) -> None:
-    if source_sha(root, job) != job.get("gate_source_sha") or tests_sha(root, job) != job.get("tests_sha"):
+    if tests_sha(root, job) != job.get("tests_sha"):
+        raise Refused(f"test files differ from the baseline; run 'job.py next {job['id']}': cf-arbiter reviews "
+                      "the change")
+    if source_sha(root, job) != job.get("gate_source_sha"):
         raise Refused("files changed after the gate passed; use 'job.py regate <job>' to re-verify them")
 
 
@@ -616,7 +728,7 @@ def write_progress(root: Path, job: dict[str, Any]) -> None:
     if job.get("services"):
         lines.append("- **Services:** " + ", ".join(f"{s['name']} ({s['type']})" for s in job["services"]))
     if job.get("test_count"):
-        lines.append(f"- **Acceptance tests:** {job['test_count']} Python tests locked at "
+        lines.append(f"- **Acceptance tests:** {job['test_count']} Python tests, baseline at "
                      f"{job.get('tests_locked_at', '-')}; red phase: {job.get('red_phase', '-')}")
     waiting = {"needs-info": "your answers to the questions in requirements.md",
                "approve-plan": "your approval of plan.md (or changes)",
@@ -666,9 +778,41 @@ def cmd_create(args: argparse.Namespace) -> None:
     }
     if layout == "existing":
         write_baseline(root, job, first=True)  # what was already there before the job
+    (docs_dir(root, job_id) / ADJUSTMENTS).write_text(
+        f"# Adjustments: {args.name}\n\nEvery change after the first implementation: what changed, why it was "
+        "needed, and why it was not right the first time.\n", encoding="utf-8")
     save(root, job)
     install_dashboard(root)
-    print(json.dumps(paths(root, job), indent=2))
+    out = paths(root, job)
+    if not args.no_hook:
+        out["pre_commit_hook"] = install_hook(root)
+    print(json.dumps(out, indent=2))
+
+
+def install_hook(root: Path) -> str:
+    """A git pre-commit hook that refuses test changes cf-arbiter has not reviewed. A hook that was
+    already there is kept as pre-commit.before-factory and runs first."""
+    if not (root / ".git").is_dir():
+        return "not installed: no .git folder"
+    hooks = root / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    hook, before = hooks / "pre-commit", hooks / "pre-commit.before-factory"
+    if hook.exists() and HOOK_MARK not in hook.read_text(encoding="utf-8", errors="replace"):
+        if before.exists():
+            return f"not installed: both {hook.name} and {before.name} already exist"
+        os.replace(hook, before)
+    py = Path(sys.executable).as_posix()
+    hook.write_text(
+        f"#!/bin/sh\n{HOOK_MARK}: refuse commits of test changes that cf-arbiter has not reviewed\n"
+        'hooks="$(dirname "$0")"\n'
+        'if [ -f "$hooks/pre-commit.before-factory" ]; then\n'
+        '  "$hooks/pre-commit.before-factory" "$@" || exit $?\n'
+        "fi\n"
+        f'PY="{py}"\n'
+        '[ -x "$PY" ] || PY="$(command -v python || command -v python3)"\n'
+        f'"$PY" "{(SCRIPTS / "job.py").as_posix()}" precommit\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    return str(hook)
 
 
 def detect_layout(root: Path) -> str:
@@ -730,6 +874,36 @@ def paths(root: Path, job: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def arbiter_step(root: Path, job: dict[str, Any], header: str) -> dict[str, Any]:
+    """What happens next for a test change or a test dispute: cf-arbiter decides, then the user (if
+    it sent the case to them), then approve-tests or reject-tests applies the decision."""
+    dd = docs_dir(root, job["id"])
+    arb = round_dir(root, job) / ARBITER
+    subject = "change" if tests_changed(root, job) else "dispute"
+    decision = arbiter_decision(root, job, subject)
+    if decision == "TO-USER":
+        return {"action": "ask-user", "show": "the test change and cf-arbiter's reasons", "file": str(arb),
+                "then": f'add a "- User:" line to the last entry in {dd / ADJUSTMENTS}, then run '
+                        f'python "{SCRIPTS / "job.py"}" approve-tests|reject-tests {job["id"]} --user'}
+    if decision in ("APPROVED", "REJECTED"):
+        cmd = "approve-tests" if decision == "APPROVED" else "reject-tests"
+        return {"action": "run", "command": f'python "{SCRIPTS / "job.py"}" {cmd} {job["id"]}'}
+    if subject == "change":
+        what = (f"Test files changed after the baseline: {', '.join(changed_tests(root, job))}. The baseline "
+                f"copies are in {state_dir(root, job['id']) / 'baseline-tests'}. Decide whether the change is "
+                f"right. Write {arb} with 'DECISION: APPROVED|REJECTED|TO-USER', 'SUBJECT: change' and "
+                f"'TESTS_SHA: {tests_sha(root, job)}'.")
+    else:
+        review = round_dir(root, job, job["round"] - 1) / "review.md"
+        where = (f"the DISPUTE lines in {review}" if review.exists() and re.search(
+            r"^DISPUTE: ", review.read_text(encoding="utf-8"), re.M) else f"the build-*.md files in {dd}")
+        what = (f"A test is disputed (DISPUTE): read {where}. Decide whether the test is wrong. Write {arb} with "
+                "'DECISION: APPROVED|REJECTED|TO-USER' and 'SUBJECT: dispute'; when approved, describe the exact "
+                "test change for cf-test-writer.")
+    prompt = f"{header} {what} Then add one entry to {dd / ADJUSTMENTS}."
+    return {"action": "spawn", "subagent_type": "cf-arbiter", "model": model_for(job, "arbiter"), "prompt": prompt}
+
+
 def cmd_next(args: argparse.Namespace) -> None:
     root = root_dir(args)
     job = load(root, args.job)
@@ -762,14 +936,17 @@ def cmd_next(args: argparse.Namespace) -> None:
         for f in ("checks.md", "review.md", "package.md"):
             if (prev / f).exists():
                 ctx.append(f"Fix what {prev / f} reports.")
-    if stage == "tests" and job.get("disputes"):
-        prev = round_dir(root, job, job["round"] - 1) / "review.md"
-        by_review = prev.exists() and re.search(r"^DISPUTE: ", prev.read_text(encoding="utf-8"), re.MULTILINE)
-        ctx.append(f"The reviewer disputes a test: read the DISPUTE lines in {prev} and decide." if by_review
-                   else "A builder disputes a test: read the build file(s) in the job folder and decide.")
+    arb = round_dir(root, job) / ARBITER
+    if stage == "tests" and job.get("dispute_decision") == "approved":
+        ctx.append(f"cf-arbiter approved a test change for a dispute: apply exactly the change {arb} describes, "
+                   "then set tests.md to STATUS: READY.")
+    if stage == "build" and arbiter_headers(root, job)["SUBJECT"] == "dispute":
+        ctx.append(f"cf-arbiter ruled on a test dispute in {arb}: read it. Fix the code, never the tests.")
     prompt = header + (" " + " ".join(ctx) if ctx else "")
 
-    if stage == "build":
+    if tests_changed(root, job) or open_dispute(job):
+        out.update(arbiter_step(root, job, header))
+    elif stage == "build":
         spawns = []
         for s in services(job):
             st = CONFIG["service_types"][s["type"]]
@@ -873,9 +1050,7 @@ def cmd_regate(args: argparse.Namespace) -> None:
     job = load(root, args.job)
     if job["stage"] not in ("review", "report", "done"):
         raise Refused(f"regate works after the gate has passed; this job is at '{job['stage']}'")
-    if tests_sha(root, job) != job.get("tests_sha"):
-        raise Refused("acceptance tests changed; test changes need a change request (followup)")
-    frm = job["stage"]
+    frm = job["stage"]  # changed test files are reviewed by cf-arbiter before the gate runs
     job["round"] += 1
     job["stage"] = "gate"
     log(job, frm, "gate", "regate after the user's own code edits")
@@ -924,6 +1099,50 @@ def cmd_restore(args: argparse.Namespace) -> None:
             shutil.copy2(bad, state_dir(root, job["id"]) / f"rejected-{name}")
         shutil.copy2(state_dir(root, job["id"]) / "locked" / name, bad)
     print(f"{job['id']}: restored {changed or 'nothing'}")
+
+
+def cmd_approve_tests(args: argparse.Namespace) -> None:
+    root = root_dir(args)
+    job = load(root, args.job)
+    subject = tests_decision(root, job, "APPROVED", args.user)
+    who = "the user" if args.user else "cf-arbiter"
+    if subject == "change":
+        set_baseline(root, job)
+        log(job, job["stage"], job["stage"], f"test change approved by {who}; new baseline")
+    else:
+        job["dispute_decision"] = "approved"
+        log(job, "tests", "tests", f"test dispute approved by {who}; cf-test-writer applies it")
+    save(root, job)
+    print(f"{job['id']}: test {subject} approved by {who}")
+
+
+def cmd_reject_tests(args: argparse.Namespace) -> None:
+    root = root_dir(args)
+    job = load(root, args.job)
+    subject = tests_decision(root, job, "REJECTED", args.user)
+    who = "the user" if args.user else "cf-arbiter"
+    if subject == "change":
+        put_back = restore_tests(root, job)
+        log(job, job["stage"], job["stage"], f"test change rejected by {who}; baseline put back")
+        print(f"{job['id']}: test change rejected by {who}; put back {put_back}")
+    else:
+        job.pop("open_dispute", None)
+        log(job, "tests", "build", f"test dispute rejected by {who}; the builders fix the code")
+        job["stage"] = "build"
+        print(f"{job['id']}: test dispute rejected by {who}; back to build")
+    save(root, job)
+
+
+def cmd_precommit(args: argparse.Namespace) -> None:
+    """Git pre-commit hook: refuse a commit that holds test changes cf-arbiter has not reviewed."""
+    root = root_dir(args)
+    code, out = run_quiet(["git", "diff", "--cached", "--name-only"], root)
+    staged = set(out.split()) if code == 0 else set()
+    bad = sorted({rel for j in all_jobs(root) if j["stage"] in REVIEWED_STAGES
+                  for rel in changed_tests(root, j)} & staged)
+    if bad:
+        raise Refused(f"these test files differ from the reviewed baseline: {bad}. Run 'job.py next <job>' so "
+                      "cf-arbiter reviews them, or put them back")
 
 
 def cmd_reject(args: argparse.Namespace) -> None:
@@ -985,7 +1204,8 @@ def main() -> None:
 
     add("create", cmd_create, "name", layout={"choices": ["auto", "new", "existing"], "default": "auto",
                                               "help": "existing = work in the repo already at the root "
-                                                      "(auto-detected from project markers)"})
+                                                      "(auto-detected from project markers)"},
+        **{"no-hook": {"action": "store_true", "help": "don't install the git pre-commit hook"}})
     add("next", cmd_next, "job")
     add("advance", cmd_advance, "job", "stage")
     add("approve", cmd_approve, "job")
@@ -995,6 +1215,9 @@ def main() -> None:
     add("package", cmd_package, "job")
     add("resume", cmd_resume, "job", "stage", file={"required": True})
     add("restore", cmd_restore, "job")
+    add("approve-tests", cmd_approve_tests, "job", user={"action": "store_true"})
+    add("reject-tests", cmd_reject_tests, "job", user={"action": "store_true"})
+    add("precommit", cmd_precommit)
     add("reject", cmd_reject, "job", reason={"required": True})
     add("status", cmd_status, "job?")
     add("latest", cmd_latest)

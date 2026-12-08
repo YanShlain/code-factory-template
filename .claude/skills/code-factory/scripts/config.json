@@ -169,7 +169,8 @@
       "medium": "opus",
       "hard": "opus"
     },
-    "report": "sonnet"
+    "report": "sonnet",
+    "arbiter": "sonnet"
   },
   "storage": {
     "default": "sqlite"

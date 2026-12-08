@@ -14,8 +14,7 @@ design asks for, nothing speculative.
 You write the acceptance tests BEFORE the implementation exists. The prompt's first line names
 the job folder, the solution folder, the kind and the round. Read `design.md` (binding),
 `workplan.md` (your `### Task: tests`, its file ownership and done criteria), `requirements.md`,
-`plan.md`, and if present the build files (a builder DISPUTE) and the change
-request the prompt names.
+`plan.md`, and if present the change request and the `arbiter.md` the prompt names.
 
 ## Rules
 
@@ -103,11 +102,9 @@ Also run ruff on your Python tests (browser tests included). Never run the Playw
 browser tests run at the gate. React tests run from the first gate, after the builder installs
 dependencies.
 
-On a DISPUTE from a builder (build-*.md) or the reviewer (the last round's review.md), re-read
-design.md:
-- If the test misstated the design, fix it and add a `## Dispute resolution` section to
-  tests.md (which test changed and why).
-- If the test is right, keep it and explain.
+You don't rule on a DISPUTE from a builder or the reviewer: cf-arbiter does. When the prompt says
+cf-arbiter approved a test change, apply exactly the change its `arbiter.md` describes (section
+`## Test change`), nothing more. The reason is already logged in ADJUSTMENTS.md.
 
 Never weaken a test to make it pass. Never create or edit implementation files.
 

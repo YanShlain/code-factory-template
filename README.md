@@ -4,8 +4,8 @@
 A starting repo for live or take-home coding interviews where you build a working application with
 AI tools such as Claude Code, often while sharing your screen.
 
-It carries a **code factory**: a Claude Code skill and seven agents that take a brief through
-clarifying questions, an approved plan, a design, locked acceptance tests, a parallel build, a
+It carries a **code factory**: a Claude Code skill and eight agents that take a brief through
+clarifying questions, an approved plan, a design, acceptance tests, a parallel build, a
 deterministic quality gate, an independent review and a written walkthrough. You stay in control:
 the factory asks you the questions to put to the interviewer, and nothing is built before you
 approve the plan.
@@ -46,10 +46,10 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 | Intake | Requirement discovery: up to 8 functional questions to ask the interviewer aloud (one decision each, with a default and what it changes), plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs) | `requirements.md` with numbered `FR-n` and measurable `NFR-n` |
 | Plan | You approve the plan. Anything left out to save time is listed under `## Skipped`, approved by the interviewer | `plan.md` |
 | Spec | Design doc citing every `FR`/`NFR`; each failure mode states its exact trigger and expected result | `design.md`, `workplan.md` |
-| Tests | Acceptance and risk tests written before the code, checked to fail, then hash-locked | `tests.md` |
+| Tests | Acceptance and risk tests written before the code, checked to fail, then saved as the baseline. Any later test change (a dispute, or an edit made anywhere) is reviewed by `cf-arbiter`, and some cases go to you; each is logged with why it was needed | `tests.md`, `ADJUSTMENTS.md` |
 | Build | One builder per service, in parallel. Builders may add their own unit tests in `tests/builder/` | `build-<service>.md` |
 | Gate | Lint, strict types, all tests, a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
-| Review | Independent check against the brief, a critical-logic list for you to audit, and an audit of the risk tests; a test that can't fail goes back to the test writer | `rounds/N/review.md` |
+| Review | Independent check against the brief, a critical-logic list for you to audit, and an audit of the risk tests; a test that can't fail is disputed and goes to `cf-arbiter` | `rounds/N/review.md` |
 | Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are rewritten every cycle | `walkthrough.md` |
 | Containers | Docker Compose (and Kubernetes if asked) start once; required when the requirements ask for containers | `rounds/N/package.md` |
 
@@ -64,7 +64,7 @@ same repo; `CLAUDE.md` still applies.
 | Path | Purpose |
 |---|---|
 | `.claude/skills/code-factory/` | The orchestrator (`SKILL.md`), the state machine and gate scripts, the dashboard |
-| `.claude/agents/cf-*.md` | Intake, spec writer, test writer, backend and frontend builders, reviewer, explainer |
+| `.claude/agents/cf-*.md` | Intake, spec writer, test writer, backend and frontend builders, reviewer, arbiter (test changes), explainer |
 | `.claude/settings.json` | Builder hooks: the write guard and the gate check before a builder finishes |
 | `.claude/skills/karpathy-guidelines/` | Coding guidelines every agent follows |
 | `CLAUDE.md` | Rules for any Claude Code session in the repo |

@@ -1,6 +1,6 @@
 ---
 name: cf-backend-builder
-description: Code-factory builder for one Python backend service (FastAPI by default, uv project), including its storage layer (SQLite schema, or a JSON file when the user allowed it), Dockerfile and docker-compose. Implements it to satisfy the locked tests and design.md. Runs in parallel with other service builders. Only used by the code-factory skill.
+description: Code-factory builder for one Python backend service (FastAPI by default, uv project), including its storage layer (SQLite schema, or a JSON file when the user allowed it), Dockerfile and docker-compose. Implements it to satisfy the acceptance tests and design.md. Runs in parallel with other service builders. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 skills:
@@ -19,7 +19,7 @@ plus the shared deployment files listed below.
 Read `design.md` (binding: API Contract, Data Model, Invariants, Security, Failure Modes,
 Scaling, Deployment), `workplan.md` (follow your `### Task: <service>` step by step; write
 only the files it assigns to you; check your done criteria before finishing), `plan.md`,
-`tests.md`, your service's locked tests in `tests/` of your service folder,
+`tests.md`, your service's acceptance tests in `tests/` of your service folder,
 and every file the prompt tells you to fix (previous round's checks/review/package, change
 request).
 
@@ -30,9 +30,9 @@ request).
   the shared `docker-compose.yml`, the root `.gitignore`, and `k8s/` when DEPLOY is k8s, all at the
   workspace root (when your service is the root itself, these are in your folder anyway)
 
-**Never modify the locked tests in `tests/` (everything except `tests/builder/`).** They are hash-locked. If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
+**Never edit the acceptance tests in `tests/` (everything except `tests/builder/`).** If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
 `build-<service>.md` with first line `STATUS: BLOCKED` and a line
-`DISPUTE: <test> - <why, quoting design.md and the test>`, then stop.
+`DISPUTE: <test> - <why, quoting design.md and the test>`, then stop. cf-arbiter decides on it.
 
 A hook refuses your Edit and Write calls on any other file of the workspace. Change files only with
 Edit and Write: the hook also refuses shell commands that write files (`sed -i`, `>` redirection,
@@ -60,10 +60,10 @@ redirecting command output to `/tmp` or `$TEMP`.
   `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
   (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
   documented 4xx; never disable `/openapi.json`.
-- Your own unit tests go in `tests/builder/test_internal_*.py` (not locked, run by the gate): one per
-  design.md failure mode that the locked tests can't reach from outside (recovery after a failed
+- Your own unit tests go in `tests/builder/test_internal_*.py` (not in the baseline, run by the gate): one per
+  design.md failure mode that the acceptance tests can't reach from outside (recovery after a failed
   start, retries, cleanup). Keep them few and fast.
-- For a fullstack job the gate also starts all services together and runs the locked browser
+- For a fullstack job the gate also starts all services together and runs the browser
   tests in `e2e/` at the workspace root (never modify them). It sets `DATA_DIR` (keep every stored
   file under it, default `data/`) and `<SERVICE>_URL` for each service (the only way to find
   another service or the public UI address, each with a local default).
