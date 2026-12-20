@@ -60,6 +60,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     is_existing,
     kind_cfg,
     lock_docs,
+    manifest,
     owner,
     pick_python,
     round_dir,
@@ -71,6 +72,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     test_files,
     tests_manifest,
     tests_sha,
+    tmp_tests,
     write_baseline,
     write_file_list,
 )
@@ -339,6 +341,19 @@ def restore_tests(root: Path, job: dict[str, Any]) -> list[str]:
     return changed
 
 
+# An NFR about speed or load that has a number with a time or rate unit. A timeout or a retention
+# period alone is not a performance target.
+PERF_TOPIC = re.compile(r"perform|latency|throughput|response time|\bp\d\d\b|\b[rq]ps\b|per second|/s\b", re.I)
+PERF_NUMBER = re.compile(r"\d\s*(ms|milliseconds?|s|secs?|seconds?|[rq]ps|\w+ per second|\w+/s)\b", re.I)
+
+
+def has_perf_target(req: Path) -> bool:
+    """True when an NFR in requirements.md has a performance number, so a test_perf_* is required."""
+    text = req.read_text(encoding="utf-8") if req.exists() else ""
+    items = re.findall(r"^[ \t|*-]*NFR-\d+.*?(?=^[ \t|*-]*NFR-\d|^#|\Z)", text, re.M | re.S)
+    return any(PERF_TOPIC.search(i) and PERF_NUMBER.search(i) for i in items)
+
+
 def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
     dd, sd = docs_dir(root, job["id"]), code_root(root, job)
     if not first_line(dd / "tests.md").startswith("STATUS: READY"):
@@ -361,7 +376,8 @@ def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
             raise Refused(f"{p.name} does not parse: {e}") from e
         names += [n.name for n in ast.walk(tree)
                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
-    missing = [pre for pre in kind_cfg(job)["test_prefixes"] if not any(n.startswith(pre) for n in names)]
+    prefixes = [*kind_cfg(job)["test_prefixes"], *(["test_perf_"] if has_perf_target(dd / "requirements.md") else [])]
+    missing = [pre for pre in prefixes if not any(n.startswith(pre) for n in names)]
     if missing:
         raise Refused(f"no tests named {missing}* (found {len(names)} Python tests)")
     for s in svcs:
@@ -778,15 +794,40 @@ def cmd_create(args: argparse.Namespace) -> None:
     }
     if layout == "existing":
         write_baseline(root, job, first=True)  # what was already there before the job
+        job["own_tmp_tests"] = list(manifest(root, tmp_tests(root)))  # the user's files: never deleted
     (docs_dir(root, job_id) / ADJUSTMENTS).write_text(
         f"# Adjustments: {args.name}\n\nEvery change after the first implementation: what changed, why it was "
         "needed, and why it was not right the first time.\n", encoding="utf-8")
     save(root, job)
     install_dashboard(root)
+    ignore_tmp_tests(root)
     out = paths(root, job)
     if not args.no_hook:
         out["pre_commit_hook"] = install_hook(root)
     print(json.dumps(out, indent=2))
+
+
+def ignore_tmp_tests(root: Path) -> None:
+    """Keep temporary tests out of git through .git/info/exclude, so the repo's .gitignore is untouched."""
+    pattern = f"{CONFIG['tmp_test_prefix']}*.py"
+    git = shutil.which("git")
+    code, out = run_quiet([git, "rev-parse", "--git-path", "info/exclude"], root) if git else (1, "")
+    if code != 0:
+        return  # no git, or not a git repo
+    exclude = root / out.strip()
+    text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    if pattern not in text.splitlines():
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as f:
+            f.write(("" if not text or text.endswith("\n") else "\n") + pattern + "\n")
+
+
+def delete_tmp_tests(root: Path, job: dict[str, Any]) -> list[str]:
+    """Remove the agents' temporary tests; files that were there before the job stay."""
+    gone = [rel for rel in manifest(root, tmp_tests(code_root(root, job))) if rel not in job.get("own_tmp_tests", [])]
+    for rel in gone:
+        (root / rel).unlink()
+    return gone
 
 
 def install_hook(root: Path) -> str:
@@ -983,6 +1024,10 @@ def cmd_advance(args: argparse.Namespace) -> None:
     check_and_move(root, job, args.stage)
     save(root, job)
     print(f"{job['id']}: now at stage '{job['stage']}' (round {job['round']})")
+    if job["stage"] == "done":
+        gone = delete_tmp_tests(root, job)
+        if gone:
+            print(f"deleted {len(gone)} temporary test file(s): {', '.join(gone)}")
 
 
 def copy_note(root: Path, job: dict[str, Any], prefix: str, src: str) -> Path:

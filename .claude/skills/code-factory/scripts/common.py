@@ -98,7 +98,20 @@ def header_value(path: Path, key: str) -> str:
 
 
 def walk_files(base: Path) -> list[Path]:
-    """All files under base, skipping dependency/build/cache folders."""
+    """All files under base, skipping dependency/build/cache folders and temporary tests."""
+    return [p for p in _walk(base) if not is_tmp_test(p)]
+
+
+def tmp_tests(base: Path) -> list[Path]:
+    """The agents' temporary tests: git-ignored, not in the baseline, deleted when the job is done."""
+    return [p for p in _walk(base) if is_tmp_test(p)]
+
+
+def is_tmp_test(path: Path) -> bool:
+    return path.name.startswith(CONFIG["tmp_test_prefix"]) and path.suffix == ".py"
+
+
+def _walk(base: Path) -> list[Path]:
     out: list[Path] = []
     if not base.exists():
         return out
@@ -119,14 +132,10 @@ def code_files(root: Path, job: dict[str, Any]) -> list[Path]:
     return [p for p in files if dd not in p.resolve().parents and p.resolve() not in root_docs]
 
 
-BUILDER_TESTS = "builder"  # tests/builder/: the builder's own unit tests, not in the baseline
-
-
 def is_test_file(path: Path, svc_type: str) -> bool:
     """An acceptance test in the baseline (path relative to its service folder)."""
     if svc_type == "python":
-        parts = path.parts
-        return path.suffix == ".py" and "tests" in parts and BUILDER_TESTS not in parts[parts.index("tests"):-1]
+        return path.suffix == ".py" and "tests" in path.parts and not is_tmp_test(path)
     return bool(re.search(r"\.test\.tsx?$", path.name))
 
 

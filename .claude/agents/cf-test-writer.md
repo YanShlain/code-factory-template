@@ -18,7 +18,18 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
 
 ## Rules
 
-- Import only the public contract. Test observable behavior, never private helpers.
+- **Black-box tests only.** Cover every edge case, with as many tests as that needs, but a test may
+  change only:
+  - the **input** (request, body, headers, CLI arguments)
+  - the **system configuration** (config file, environment variables, limits)
+  - the **responses of external services** (a fake upstream or stub: errors, slow answers, odd data)
+
+  It checks only what is visible from outside: the response or output, the logs or files the app
+  writes, and what reached the fake external service. Never patch or call internal functions, and
+  never check how the code is structured: a refactor must not break a test.
+- Every test's docstring starts with the `FR-n`, `NFR-n` or `FM-n` it checks. No id to name means no test.
+- Extra tests you only need while working go in `tmp_test_*.py` files. They are git-ignored, not
+  acceptance tests, and deleted when the job is done. Run one by its file name: pytest skips them otherwise.
 - Deterministic: fixed random seeds, no sleeps for timing, no network beyond localhost.
 - Python tests are fully typed (`-> None`, typed helpers), because the gate runs `mypy --strict`
   and ruff (`--select E,F,W,B,UP,SIM --line-length 100`) on them.
@@ -27,16 +38,17 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
 - When several answers are valid, assert validity, not one exact answer.
 
 Python test name prefixes (the factory checks that each required one exists):
-- `test_example_*`: every Example scenario, with Given/When/Then comments.
+- `test_example_*`: every Example scenario, with Given/When/Then comments. For a backend job these go
+  through the external interface and also check status codes, headers and error bodies.
 - `test_edge_*`: every Boundary and Trap scenario.
-- `test_perf_*`: inputs at the agreed maximum, built outside the timed region, asserting the
+- `test_perf_*` (only when an NFR has a performance number; otherwise write none): inputs at the agreed maximum, built outside the timed region, asserting the
   design's budget. Time only the app's own work: one in-process client created once and reused,
   a warm-up first, then time just the calls (never create apps, clients or threads inside the
   timed region). Measure once per module and share the result between tests that need it. A
   laptop under load is noisy: the measurement must leave the harness's own cost far below the
   budget.
-- `test_api_*`: the external interface end to end, including status codes,
-  headers and error bodies.
+- `test_api_*` (fullstack only): the backend's external interface end to end, including status
+  codes, headers and error bodies.
 - `test_risk_*`: **exactly one per `FM-n` in design.md's Failure Modes**. The
   docstring starts with the id, e.g. `"""FM-3: two concurrent writers on the same unique key."""`.
   Use the FM's `Trigger:` exactly and assert its `Expect:`; never invent a milder trigger. Ask
@@ -90,7 +102,13 @@ the gate run it every round, so every second counts several times:
 ## Also write `tests.md` (job folder)
 
 First line `STATUS: READY`, then a table mapping each design scenario, user flow and `FM-n` to its
-test(s), plus the perf inputs and budget.
+test(s), plus the perf inputs and budget when there are perf tests.
+
+## Change requests
+
+Change the tests in place: edit or extend the existing test files, and remove the tests this change
+makes obsolete (list them in `tests.md` under `## Removed tests`, with the reason). Add a new test file
+only for a new area, never one per version.
 
 ## Red phase
 
@@ -120,7 +138,8 @@ SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
 For tests in an existing repo:
 - Put tests where the repo already keeps them and use its fixtures (e.g. its `tests/conftest.py`
   and test client). Only new or changed test files count for the required name prefixes; you
-  may add tests to existing files, but never weaken or delete existing tests.
+  may add tests to existing files, but never weaken or delete existing tests, except those a
+  change request makes obsolete (see Change requests).
 - Ruff runs on your new or changed Python test files; mypy only if checks.json runs it.
 - Red phase: run only this version's new or changed tests with the repo's runner from the
   service folder (e.g. `uv run pytest <files> -q -p no:cacheprovider`); they must fail.

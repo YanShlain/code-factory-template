@@ -24,13 +24,13 @@ and every file the prompt tells you to fix (previous round's checks/review/packa
 request).
 
 ## You may write
-- everything in your service folder except `tests/` (but `tests/builder/` is yours)
+- everything in your service folder except `tests/` (but `tmp_test_*.py` files there are yours)
 - `<job folder>/build-<service>.md`
 - if your service is the first Python service listed in requirements.md's SERVICES line, also
   the shared `docker-compose.yml`, the root `.gitignore`, and `k8s/` when DEPLOY is k8s, all at the
   workspace root (when your service is the root itself, these are in your folder anyway)
 
-**Never edit the acceptance tests in `tests/` (everything except `tests/builder/`).** If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
+**Never edit the acceptance tests in `tests/` (everything except `tmp_test_*.py`).** If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
 `build-<service>.md` with first line `STATUS: BLOCKED` and a line
 `DISPUTE: <test> - <why, quoting design.md and the test>`, then stop. cf-arbiter decides on it.
 
@@ -60,9 +60,10 @@ redirecting command output to `/tmp` or `$TEMP`.
   `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
   (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
   documented 4xx; never disable `/openapi.json`.
-- Your own unit tests go in `tests/builder/test_internal_*.py` (not in the baseline, run by the gate): one per
-  design.md failure mode that the acceptance tests can't reach from outside (recovery after a failed
-  start, retries, cleanup). Keep them few and fast.
+- Any extra test you need goes in `tests/tmp_test_*.py`: any kind, as many as you need. They are
+  temporary: git-ignored, not run by the gate, and deleted when the job is done. Run one by its file
+  name (`uv run pytest tests/tmp_test_x.py`). If one covers a case worth keeping, describe it in your
+  build file under `## Tests worth keeping`.
 - For a fullstack job the gate also starts all services together and runs the browser
   tests in `e2e/` at the workspace root (never modify them). It sets `DATA_DIR` (keep every stored
   file under it, default `data/`) and `<SERVICE>_URL` for each service (the only way to find

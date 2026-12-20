@@ -32,7 +32,8 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
 - `## Acceptance Scenarios`: numbered Given / When / Then items, grouped under
   `### Examples`, `### Boundaries`, `### Traps`, `### Invariants`.
 - `## Performance SLA`: latency or throughput targets at the agreed load, the input size for
-  the perf test, and a time budget a correct solution meets with margin.
+  the perf test, and a time budget a correct solution meets with margin. When no NFR has a
+  performance number, write "No performance target" and nothing else: no perf test is written.
 - `## User Flows` (fullstack): the main flow and any other flow requirements.md asks for, step by
   step: what the user does and sees. Name every control and message the steps use by its
   accessible role and exact text. The UI tests and the browser tests find elements by them, and

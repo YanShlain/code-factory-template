@@ -133,12 +133,14 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
     steps: list[Step] = []
     uv = tool("uv")
     cache = state_dir(root, job["id"]) / ".mypy_cache"
+    tmp = CONFIG["tmp_test_prefix"]  # temporary tests: pytest skips them too, unless run by file name
     for name, cmd, timeout in (
         ("uv sync", [uv, "sync", "--quiet"], None),
         ("ruff", [uv, "run", "--quiet", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
                   "--line-length", str(CONFIG["ruff_line_length"]),
-                  "--extend-exclude", ".claude,factory", "."], None),  # a root service holds the factory too
-        ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache), "app", "tests"], None),
+                  "--extend-exclude", f".claude,factory,{tmp}*.py", "."], None),  # a root service holds the factory too
+        ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache),
+                           "--exclude", rf"(^|[/\\]){tmp}[^/\\]*\.py$", "app", "tests"], None),
         ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--durations=5"],
          CONFIG["pytest_timeout_seconds"]),
     ):

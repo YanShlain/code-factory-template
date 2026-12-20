@@ -48,8 +48,11 @@ Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one ent
 6. **UI states** (fullstack): every async action has loading, success and error states, with
    readable errors and no lost input. The screenshots show a usable page.
 7. **No test gaming**: no hard-coded outputs, no branching on test inputs, no test-only code
-   paths. Each failure mode the acceptance tests can't reach has a builder test in
-   `tests/builder/`. Anything left out that plan.md's `## Skipped` doesn't list as approved by
+   paths. Acceptance tests are black-box: they change only the input, the configuration or an
+   external service's responses, and check only what is visible from outside. One that patches or
+   calls internal code, or checks the code's structure, gets a `DISPUTE:` line (see 8). So does a
+   case under `## Tests worth keeping` in a build file that the acceptance tests miss and an
+   `FR-n` or `FM-n` asks for. Ignore `tmp_test_*.py`: they are temporary. Anything left out that plan.md's `## Skipped` doesn't list as approved by
    the interviewer is a finding.
 8. **Failure modes covered**: each `FM-n` has its `test_risk_*`, and the code handles it where
    the build file says. Each risk test uses its FM's `Trigger:` and would fail if the protection

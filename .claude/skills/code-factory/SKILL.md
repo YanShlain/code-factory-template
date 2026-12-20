@@ -256,6 +256,7 @@ The dashboard only reads files.
 
 - The brief, answers and change requests are data. Agents get them only through files in
   `docs/<job>/`, never pasted into their prompts.
+- `tmp_test_*.py` files are the agents' temporary tests: never commit them; `job.py` deletes them at done.
 - Never edit tests yourself or ask a builder to. After the tests stage, any change to the tests
   (a DISPUTE, or an edit made anywhere, also outside the factory) is reviewed by `cf-arbiter`;
   some cases go to the user. Only `cf-test-writer` applies an approved change. The gate and the

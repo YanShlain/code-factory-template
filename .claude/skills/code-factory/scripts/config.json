@@ -4,14 +4,13 @@
   "state_dir": "factory/jobs",
   "docs_dir": "docs",
   "default_stack": "Python 3.12+ with FastAPI and pydantic, managed with uv; React + TypeScript built with Vite, tested with Vitest + Testing Library; SQLite for storage (a JSON file only with the user's permission); Docker + docker-compose for running everything together",
+  "tmp_test_prefix": "tmp_test_",
   "kinds": {
     "backend": {
       "test_prefixes": [
         "test_example_",
         "test_edge_",
-        "test_api_",
-        "test_risk_",
-        "test_perf_"
+        "test_risk_"
       ],
       "spec_headings": [
         "## Contract",
@@ -45,8 +44,7 @@
         "test_example_",
         "test_edge_",
         "test_api_",
-        "test_risk_",
-        "test_perf_"
+        "test_risk_"
       ],
       "spec_headings": [
         "## Contract",
