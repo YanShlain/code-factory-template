@@ -54,7 +54,8 @@ Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one ent
    case under `## Tests worth keeping` in a build file that the acceptance tests miss and an
    `FR-n` or `FM-n` asks for. Ignore `tmp_test_*.py`: they are temporary. Anything left out that plan.md's `## Skipped` doesn't list as approved by
    the interviewer is a finding.
-8. **Failure modes covered**: each `FM-n` has its `test_risk_*`, and the code handles it where
+8. **Requirements and failure modes covered** (`docs/TEST_MAP.md` maps them to tests; check that a
+   named test really tests its row): each `FM-n` has its `test_risk_*`, and the code handles it where
    the build file says. Each risk test uses its FM's `Trigger:` and would fail if the protection
    were removed (read the test against the code; don't edit either). An acceptance test that
    can't fail, or that forces code design.md doesn't ask for (code that exists only for the test),

@@ -13,6 +13,7 @@ Folders per job:
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -189,6 +190,70 @@ def changed_tests(root: Path, job: dict[str, Any]) -> list[str]:
     before: dict[str, str] = job.get("tests_manifest", {})
     now = tests_manifest(root, job)
     return sorted(k for k in set(now) | set(before) if now.get(k) != before.get(k))
+
+
+# ---------------------------------------------------------------- traceability
+
+ID_LINE = re.compile(r"^(?:\s*(?:[-*|#]+|\d+\.)\s*)?\**((N?FR|FM)-\d+)\b")
+
+
+def items(path: Path, kind: str) -> dict[str, str]:
+    """The text of each FR-n, NFR-n or FM-n a document defines, without the ones marked '(removed ...)'."""
+    out: dict[str, str] = {}
+    cur = ""
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        m = ID_LINE.match(line)
+        if m:
+            cur = m.group(1)
+        elif line.startswith("#"):
+            cur = ""
+        if cur:
+            out[cur] = out.get(cur, "") + line + "\n"
+    return {k: v for k, v in out.items() if k.startswith(kind + "-") and "(removed" not in v.splitlines()[0]}
+
+
+def python_tests(path: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
+
+
+def map_rows(root: Path, job_id: str) -> dict[str, list[str]]:
+    """docs/TEST_MAP.md, section '## <job>': requirement or failure mode -> the tests it names."""
+    path = root / str(CONFIG["test_map"])
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    m = re.search(rf"^## {re.escape(job_id)}[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    rows: dict[str, list[str]] = {}
+    for line in m.group(1).splitlines() if m else []:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and re.fullmatch(r"(N?FR|FM)-\d+", cells[0]):
+            names = re.findall(r"`([^`]+)`", cells[2]) or [n.strip() for n in cells[2].split(",")]
+            rows.setdefault(cells[0], []).extend(n for n in names if n)
+    return rows
+
+
+def trace_problems(root: Path, job: dict[str, Any]) -> list[str]:
+    """Requirements and failure modes with no test, and tests the map names that don't exist."""
+    dd = docs_dir(root, job["id"])
+    names: set[str] = set()
+    docs, ui = "", ""
+    for p in test_files(root, job):
+        if p.suffix == ".py":
+            for t in python_tests(p):
+                names.add(t.name)
+                docs += (ast.get_docstring(t) or "") + "\n"
+        else:
+            ui += p.read_text(encoding="utf-8")
+    rows = map_rows(root, job["id"])
+    if not rows:
+        return [f"{CONFIG['test_map']} has no '## {job['id']}' table (Requirement | Feature | Tests)"]
+    covered = {k for k, v in rows.items() if v} | set(re.findall(r"\b(?:FR|FM)-\d+\b", docs))
+    ids = [*items(dd / "requirements.md", "FR"), *items(dd / "design.md", "FM")]
+    out = [f"{i} has no test in {CONFIG['test_map']}" for i in ids if i not in covered]
+    for key, tests in rows.items():
+        for name in tests:
+            if re.sub(r"\[.*\]$", "", name.split("::")[-1]) not in names and name not in ui:
+                out.append(f"{CONFIG['test_map']} names '{name}' for {key}, but no such test exists")
+    return out
 
 
 def source_sha(root: Path, job: dict[str, Any]) -> str:

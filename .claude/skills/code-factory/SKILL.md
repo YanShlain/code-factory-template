@@ -71,6 +71,7 @@ On the first run in a session:
 
 ```
 README.md, AGENTS.md, CLAUDE.md      root: written at spec time, finished at the end
+docs/TEST_MAP.md                     requirement or failure mode → feature → tests → code (test writer, explainer)
 docs/<job>/                          everything people read (commit this)
   brief.md          original brief, verbatim (you write it, once)
   requirements.md   clarifications, agreed requirements, change log (intake)
@@ -161,7 +162,7 @@ Repeat until the action is `ask-user` or `stop`:
      this round (usually in the builder's Stop hook) is not tested again; checks.md marks it "reused". Exit 0 → `advance <job> review`. Exit 1 →
      `advance <job> build` (the round goes up; at the round limit the job moves to
      needs-human). Exit 2 (BLOCKED): approved docs changed → see Guardrails, then
-     run the same command again; test files changed → run `job.py next` (cf-arbiter reviews them); no browser → tell the user what it printed, stop, and run it again
+     run the same command again; test files changed → run `job.py next` (cf-arbiter reviews them); requirements and tests don't match → spawn `cf-test-writer` with the header of its last prompt plus the printed text, then run `job.py next`; no browser → tell the user what it printed, stop, and run it again
      when they say it's fixed. For a new fullstack job the gate ends with
      browser tests of the whole running app; screenshots are in `rounds/N/e2e/`.
    - `package` (DEPLOY docker|k8s, or the user asked): run the printed command.

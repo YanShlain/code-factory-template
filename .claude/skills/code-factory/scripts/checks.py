@@ -71,6 +71,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     state_dir,
     svc_dir,
     tests_sha,
+    trace_problems,
     write_file_list,
 )
 
@@ -141,7 +142,8 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
                   "--extend-exclude", f".claude,factory,{tmp}*.py", "."], None),  # a root service holds the factory too
         ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache),
                            "--exclude", rf"(^|[/\\]){tmp}[^/\\]*\.py$", "app", "tests"], None),
-        ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--durations=5"],
+        ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "--strict-markers",
+                    "-p", "no:cacheprovider", "--durations=5"],
          CONFIG["pytest_timeout_seconds"]),
     ):
         started = time.monotonic()
@@ -476,6 +478,11 @@ def cmd_job(job_id: str) -> None:
         print(f"[gate] BLOCKED: test files differ from the baseline: {tests}. Run 'job.py next {job_id}': "
               "cf-arbiter reviews the change first.", file=sys.stderr)
         sys.exit(2)
+    untraced = trace_problems(root, job)
+    if untraced:
+        print("[gate] BLOCKED: requirements and tests don't match:\n- " + "\n- ".join(untraced)
+              + f"\ncf-test-writer fixes {CONFIG['test_map']} or adds the missing test.", file=sys.stderr)
+        sys.exit(2)
     if not is_existing(job) and any(s["type"] == "python" for s in services(job)):
         code, out = run([*uv_fuzz(), "--version"], root)  # downloads it once; offline is the environment's fault
         if code != 0:
@@ -603,6 +610,8 @@ def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -
     if rel.parts[:2] == (".claude", "worktrees") and len(rel.parts) > 3:  # same path in the main checkout
         path = root / Path(*rel.parts[3:])
     dd, cr = docs_dir(root, job["id"]), code_root(root, job)
+    if path in [root / str(CONFIG["test_map"]), root / "docs/DESIGN.md"]:
+        return "other agents keep it; describe the change in your build file"
     if dd in path.parents:
         return None if path in [dd / f"build-{n}.md" for n in svcs] else "the approved docs are locked"
     if root / str(CONFIG["state_dir"]).split("/")[0] in path.parents:

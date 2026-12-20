@@ -11,46 +11,12 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
+from factory import CHECKS, common, git, load, run, set_job, at_tests, write, write_tests
 
-SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-JOB = SCRIPTS / "job.py"
-CHECKS = SCRIPTS / "checks.py"
-CONFIG: dict[str, Any] = json.loads((SCRIPTS / "config.json").read_text(encoding="utf-8"))
 TMP_TEST = "tests/tmp_test_probe.py"
 NO_PERF = "- NFR-1: performance: not required\n- NFR-2: a request times out after 5 s\n"
-
-
-def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(JOB), "--root", str(root), *args], capture_output=True,
-                          text=True, encoding="utf-8")
-
-
-def job_file(root: Path) -> Path:
-    return root / "factory/jobs/j/job.json"
-
-
-def load(root: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads(job_file(root).read_text(encoding="utf-8"))
-    return data
-
-
-def set_job(root: Path, **values: Any) -> None:
-    job_file(root).write_text(json.dumps({**load(root), **values}), encoding="utf-8")
-
-
-def write(root: Path, rel: str, text: str) -> Path:
-    p = root / rel
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
-    return p
-
-
-def write_tests(root: Path, *kinds: str) -> None:
-    body = "\n\n".join(f"def test_{k}_x() -> None:\n    assert app.main" for k in kinds)
-    write(root, "tests/test_app.py", f"import app.main\n\n\n{body}\n".replace("\n\ndef", "\n\n\ndef"))
 
 
 def requirements(root: Path, nfrs: str) -> None:
@@ -62,13 +28,8 @@ def requirements(root: Path, nfrs: str) -> None:
 @pytest.fixture
 def ws(tmp_path: Path) -> Path:
     """A backend job whose tests are written but not yet the baseline."""
-    job = {"id": "j", "title": "j", "stage": "tests", "round": 1, "version": 1, "kind": "backend",
-           "difficulty": "easy", "layout": "new", "created": "2026-12-20T10:00:00", "history": [],
-           "services": [{"name": "api", "type": "python", "path": "."}]}
-    write(tmp_path, "factory/jobs/j/job.json", json.dumps(job))
-    write(tmp_path, "docs/j/tests.md", "STATUS: READY\n")
+    at_tests(tmp_path)
     requirements(tmp_path, NO_PERF)
-    write_tests(tmp_path, "example", "edge", "risk")
     return tmp_path
 
 
@@ -125,7 +86,8 @@ def test_edge_tmp_tests_do_not_count_as_acceptance_tests(ws: Path) -> None:
 
 
 def test_edge_files_in_tests_builder_are_acceptance_tests_now(ws: Path) -> None:
-    write(ws, "tests/builder/test_internal_x.py", "def test_x() -> None:\n    assert True\n")
+    write(ws, "tests/builder/test_internal_x.py",
+          "import pytest\n\n\n@pytest.mark.greeting\ndef test_x() -> None:\n    assert True\n")
     assert run(ws, "advance", "j", "build").returncode == 0
     assert "tests/builder/test_internal_x.py" in load(ws)["tests_files"]
 
@@ -148,8 +110,6 @@ def test_example_builder_may_write_tmp_tests_only(ws: Path) -> None:
 def at_package(root: Path) -> None:
     """Passed the gate with the current files; the container check has just passed."""
     assert run(root, "advance", "j", "build").returncode == 0
-    sys.path.insert(0, str(SCRIPTS))
-    import common
     set_job(root, stage="package", gate_source_sha=common.source_sha(root, load(root)))
     write(root, "docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
 
@@ -173,17 +133,11 @@ def test_edge_tmp_tests_stay_while_the_job_is_not_done(ws: Path) -> None:
     assert (ws / TMP_TEST).exists()
 
 
-def git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
-
-
 def test_risk_a_users_own_tmp_test_file_is_never_deleted(tmp_path: Path) -> None:
     """An existing repo may already have a file with this name: it isn't the factory's to delete."""
     mine = write(tmp_path, TMP_TEST, "def test_mine():\n    assert True\n")
     assert run(tmp_path, "create", "j", "--layout", "existing", "--no-hook").returncode == 0
     set_job(tmp_path, kind="backend", services=[{"name": "api", "type": "python", "path": "."}], stage="package")
-    sys.path.insert(0, str(SCRIPTS))
-    import common
     job = load(tmp_path)
     set_job(tmp_path, gate_source_sha=common.source_sha(tmp_path, job), tests_sha=common.tests_sha(tmp_path, job))
     write(tmp_path, "docs/j/rounds/1/package.md", "PACKAGE: PASS\n")

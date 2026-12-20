@@ -99,6 +99,33 @@ the gate run it every round, so every second counts several times:
 - one test per behavior; put slow tests (real processes, perf) in their own file so a builder can
   skip them while iterating
 
+## Feature tags
+
+Every Python test (browser tests excepted) carries one plain pytest marker for its feature, e.g.
+`@pytest.mark.redaction`, or `pytestmark = pytest.mark.redaction` for a whole file. Register each tag
+in `tests/conftest.py` (the gate runs with `--strict-markers`, so a typo fails):
+
+```python
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "redaction: secrets are removed from requests")
+```
+
+Agents then run one feature with `pytest -m redaction`. Use 3-8 features for a small app.
+
+## Also write `docs/TEST_MAP.md` (one per repo)
+
+A `## <job id>` section with this table, one row for every `FR-n` in requirements.md and every `FM-n`
+in design.md. Keep it current on every change, and leave other jobs' sections and any extra column
+(`Code`) as they are. The factory refuses a row without a test and a test that doesn't exist.
+
+```
+## <job id>
+
+| Requirement | Feature | Tests |
+|---|---|---|
+| FR-1 | redaction | `test_example_key_is_removed`, `test_edge_empty_body` |
+```
+
 ## Also write `tests.md` (job folder)
 
 First line `STATUS: READY`, then a table mapping each design scenario, user flow and `FM-n` to its

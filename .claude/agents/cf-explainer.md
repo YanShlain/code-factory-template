@@ -62,6 +62,11 @@ whole file with this project's README.
   - a link to `docs/<job>/` (design, walkthrough, progress)
 - Requirements: tool versions (Python, uv, Node, Docker).
 
+  - a link to `docs/TEST_MAP.md` (which test and which code cover each requirement)
+
+In this job's table in `docs/TEST_MAP.md`, fill a fourth column, `Code`: the `path:line` that
+implements each requirement or handles each failure mode. Change nothing else there.
+
 ## 3. `AGENTS.md` and `CLAUDE.md` (workspace root)
 
 Every cycle (the first build, a change request, a regate after the user's own edits) ends here,

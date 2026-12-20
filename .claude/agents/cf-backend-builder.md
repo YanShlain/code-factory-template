@@ -40,7 +40,8 @@ Edit and Write: the hook also refuses shell commands that write files (`sed -i`,
 redirecting command output to `/tmp` or `$TEMP`.
 
 ## Running tests (time matters: this is a timed interview)
-- While you work, run only the tests for what you just changed: one file, `-k <name>` or `::test`.
+- While you work, run only the feature you work on: `pytest -m <feature>` (the tags are in
+  `docs/TEST_MAP.md`), plus your `tmp_test_*.py`.
 - Run tests in the foreground with a timeout. Never start a run in the background and then poll it.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.

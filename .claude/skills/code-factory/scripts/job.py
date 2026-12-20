@@ -58,11 +58,13 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     forbidden_hits,
     header_value,
     is_existing,
+    items,
     kind_cfg,
     lock_docs,
     manifest,
     owner,
     pick_python,
+    python_tests,
     round_dir,
     services,
     sha256,
@@ -73,6 +75,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     tests_manifest,
     tests_sha,
     tmp_tests,
+    trace_problems,
     write_baseline,
     write_file_list,
 )
@@ -349,9 +352,51 @@ PERF_NUMBER = re.compile(r"\d\s*(ms|milliseconds?|s|secs?|seconds?|[rq]ps|\w+ pe
 
 def has_perf_target(req: Path) -> bool:
     """True when an NFR in requirements.md has a performance number, so a test_perf_* is required."""
-    text = req.read_text(encoding="utf-8") if req.exists() else ""
-    items = re.findall(r"^[ \t|*-]*NFR-\d+.*?(?=^[ \t|*-]*NFR-\d|^#|\Z)", text, re.M | re.S)
-    return any(PERF_TOPIC.search(i) and PERF_NUMBER.search(i) for i in items)
+    return any(PERF_TOPIC.search(i) and PERF_NUMBER.search(i) for i in items(req, "NFR").values())
+
+
+PYTEST_MARKS = {"parametrize", "usefixtures", "filterwarnings", "skip", "skipif", "xfail", "asyncio", "anyio",
+                "timeout"}
+
+
+def check_feature_tags(files: list[Path]) -> None:
+    """Every test carries a feature tag (a pytest marker), so one feature's tests can run alone."""
+    def tags(nodes: list[ast.expr]) -> set[str]:
+        return {n.attr for root in nodes for n in ast.walk(root) if isinstance(n, ast.Attribute)
+                and isinstance(n.value, ast.Attribute) and n.value.attr == "mark"} - PYTEST_MARKS
+
+    untagged: list[str] = []
+    used: set[str] = set()
+    for p in files:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        whole = tags([n.value for n in tree.body if isinstance(n, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)])
+        for c in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            on_class = tags(c.decorator_list)
+            used |= on_class
+            if on_class:  # its tests inherit the tag
+                c.body = []
+        used |= whole
+        for t in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.name.startswith("test_")]:
+            mine = tags(t.decorator_list)
+            used |= mine
+            if not mine and not whole:
+                untagged.append(t.name)
+    if untagged:
+        raise Refused(f"tests without a feature tag (@pytest.mark.<feature>): {untagged}")
+    folders = {f for p in files for f in p.parents[:4]}
+    registered = "\n".join(c.read_text(encoding="utf-8") for f in folders
+                           for c in (f / "conftest.py", f / "pyproject.toml") if c.exists())
+    unknown = sorted(t for t in used if not re.search(rf"[\"']{t}\b", registered))
+    if unknown:
+        raise Refused(f"feature tags not registered in tests/conftest.py: {unknown}")
+
+
+def _files_before_job(root: Path, job: dict[str, Any]) -> set[str]:
+    """The files an existing repo had before the job."""
+    p = state_dir(root, job["id"]) / "baseline.json"
+    return set(json.loads(p.read_text(encoding="utf-8"))["files"]) if p.exists() else set()
 
 
 def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
@@ -371,15 +416,20 @@ def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
     names: list[str] = []
     for p in py_tests:
         try:
-            tree = ast.parse(p.read_text(encoding="utf-8"))
+            names += [t.name for t in python_tests(p)]
         except SyntaxError as e:
             raise Refused(f"{p.name} does not parse: {e}") from e
-        names += [n.name for n in ast.walk(tree)
-                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
     prefixes = [*kind_cfg(job)["test_prefixes"], *(["test_perf_"] if has_perf_target(dd / "requirements.md") else [])]
     missing = [pre for pre in prefixes if not any(n.startswith(pre) for n in names)]
     if missing:
         raise Refused(f"no tests named {missing}* (found {len(names)} Python tests)")
+    # Not the browser tests (always run together), nor files an existing repo had before the job.
+    old = _files_before_job(root, job) if existing else set()
+    check_feature_tags([p for p in py_tests if p not in e2e_files(root, job)
+                        and p.resolve().relative_to(root).as_posix() not in old])
+    untraced = trace_problems(root, job)
+    if untraced:
+        raise Refused("every requirement and failure mode needs a test: " + "; ".join(untraced))
     for s in svcs:
         if s["type"] == "react" and not any(p.suffix in (".ts", ".tsx") and owner(root, job, p) == s["name"]
                                             for p in files):
