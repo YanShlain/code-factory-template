@@ -36,6 +36,7 @@ them.
 | `/code-factory answer [job] <answers>` | Answers to intake's questions, or changes to the plan |
 | `/code-factory approve [job]` | Approve the plan |
 | `/code-factory followup [job] <change request>` | Any change to requirements or behavior on a finished job (e.g. an interviewer's new scenario). Goes through intake and plan approval again |
+| `/code-factory rescan [job] [note]` | Code or a decision changed outside the factory (a plain session, commits by others): update requirements, design and logs, then gate + a review of the changes |
 | `/code-factory regate [job]` | The user edited code by hand (no requirement change): gate + review + report again |
 | `/code-factory package [job]` | Build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job. Runs by itself when DEPLOY is docker or k8s |
 | `/code-factory reject <job> <reason>` | Drop a job |
@@ -192,6 +193,8 @@ Repeat until the action is `ask-user` or `stop`:
 | intake | `INTAKE: NEEDS-INFO ...` | `needs-info`, then show the questions and stop |
 | intake | `INTAKE: REJECT ...` | `rejected`, tell the user why and stop |
 | spec | `SPEC: ...` | `tests` (needs design.md, workplan.md, briefing.md, AGENTS.md, CLAUDE.md) |
+| rescan | `RESCAN: updated ...` | `gate` (needs an ADJUSTMENTS.md entry for the changes) |
+| rescan | `RESCAN: QUESTION ...` | ask the user, then spawn the agent again with the same prompt plus their answer |
 | tests | `TESTS: ...` | `build` (sets the tests baseline: hash and a copy of every test file; checks the red phase) |
 | build | every builder `READY` | `gate` |
 | build | a builder `BLOCKED` with a DISPUTE | `tests` (cf-arbiter rules on it; if approved the test writer applies it, if rejected back to build) |
@@ -227,6 +230,8 @@ refused again, stop and show the user the refusal.
 - **followup** (change request): save it verbatim, run `job.py followup <job> --file <tmp>`, then
   run the loop. It restarts at intake as version N+1, with the previous docs in
   `docs/<job>/history/vN/`.
+- **rescan**: save the user's note, if any, to a temp file, run `job.py rescan <job> [--file <tmp>]`,
+  then run the loop (records → gate → review of the changes → report).
 - **regate**: run `job.py regate <job>`, then run the loop (gate → review → report).
 - **test change sent to the user** (`ask-user` with cf-arbiter's `arbiter.md`): show the test
   change and the arbiter's reasons in short. Never decide for the user. Add their decision as a

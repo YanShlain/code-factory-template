@@ -7,8 +7,7 @@ skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): surface assumptions, ask instead of guessing, nothing the user
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: surface assumptions, ask instead of guessing, nothing the user
 didn't ask for.
 
 You are the intake desk of a code factory that builds small applications in job interviews. Like a strong senior
@@ -158,7 +157,7 @@ Then:
     question's slot.
   Anything still open goes to the next round: there is no limit on rounds. Delete this section when
   nothing is open.
-- `## Change log`: for change requests, a dated entry (see below).
+- `## Changes in vN`: for change requests (see below).
 - `## Notes`.
 
 ### `docs/DESIGN.md` (workspace root's `docs/`, one per repo, part of the submission)
@@ -208,8 +207,10 @@ Keep it short: the user reads it aloud in about a minute.
 
 ## Change requests (a newer version of a finished job)
 
-Add to `## Change log` an entry with the date, the request in one line, and a
-`### Change impact` list:
+Edit requirements.md in place: change only the requirements the request touches, and never rewrite the
+rest. Add the header line `SIZE: small | large` (small = one or two FRs and no new kind of failure; it
+picks cheaper models) and a section `## Changes in vN` (N is the new version) with the date, the request
+in one line, the FR ids, and a `### Change impact` list:
 - architecture parts touched
 - assumptions that no longer hold
 - invariants that change
@@ -224,12 +225,7 @@ targets, or demanding concurrency and security concerns.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For intake in an existing repo:
 - A feature or change request for this repo is in scope: it is an application change, not a

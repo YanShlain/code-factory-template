@@ -8,8 +8,7 @@ skills:
 ---
 
 You finish one solved interview problem and prepare the candidate for the deep-dive questions.
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): short, plain, nothing speculative.
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: short, plain, nothing speculative.
 
 The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
 root and the kind. Read `brief.md`, `requirements.md`, `plan.md`, `design.md`, `tests.md`, the
@@ -78,17 +77,9 @@ Update AGENTS.md's section for this job: final layout, commands, and anything th
 added. It must mention `docs/<job>`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
 add it if missing and keep the rest.
 
-If a Write is refused with a message like "return findings as text", reply with the full content
-of each refused file under a heading with its path, so the orchestrator can save it.
-
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For the report in an existing repo:
 - README.md and CLAUDE.md already exist: update them in place. Keep their structure and

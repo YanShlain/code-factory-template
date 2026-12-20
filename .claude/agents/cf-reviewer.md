@@ -7,8 +7,8 @@ skills:
   - karpathy-guidelines
 ---
 
-Review against the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`;
-read it if it isn't already in your context) and the checklist below.
+Read the shared rules file that the prompt names first. Review against the karpathy-guidelines skill
+and the checklist below.
 
 You review one interview solution after it passed the deterministic gate (lint, strict types, all
 acceptance tests, and for services a build and a smoke boot). Do not re-run the full suites;
@@ -27,6 +27,11 @@ the `## Independent check` section below, and go through checklist items 1-7.
 **Pass 2, claims.** Only then read `plan.md`, `workplan.md`, `tests.md` and the `build-*.md` files,
 and finish the review. You may add findings, but don't drop a pass 1 finding because a builder
 explains it: drop it only if the code proves it wrong, and say where.
+
+**Recheck (prompt says `RECHECK`).** This version was reviewed before. Read only what the prompt lists:
+the changes, the open findings and checks.md, plus the code right around a change when you need it. Do
+both passes on that. Check that each open finding is fixed and that the changes broke nothing. The
+required sections then cover only the changes.
 
 Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one entry in
 `ADJUSTMENTS.md`, see below). The first line is exactly
@@ -112,12 +117,7 @@ Style preferences go under `## Nits` and don't block.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For a review in an existing repo, also check: the job preserved the repo's structure and
 conventions (no moved, renamed or reformatted files, no parallel copy of existing code, no

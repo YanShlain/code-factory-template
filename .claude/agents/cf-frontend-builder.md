@@ -7,8 +7,7 @@ skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): the smallest UI that delivers design.md's user flows, no
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: the smallest UI that delivers design.md's user flows, no
 speculative components, libraries or abstractions, surgical changes on later rounds.
 
 You build ONE React service of a fullstack interview job. The prompt names the job folder
@@ -96,12 +95,7 @@ then:
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For a React service in an existing repo:
 - Keep the existing app's structure, components, API client, styling and state approach

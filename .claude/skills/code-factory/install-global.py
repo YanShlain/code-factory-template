@@ -16,7 +16,7 @@ SRC = Path(__file__).resolve().parent  # .claude/skills/code-factory
 REPO_CLAUDE = SRC.parent.parent  # .claude
 HOME = Path.home() / ".claude"
 DST = HOME / "skills" / "code-factory"
-SKILL_FILES = ["SKILL.md", "dashboard.html", "check-env.ps1", "check-env.sh", "install-global.py",
+SKILL_FILES = ["SKILL.md", "agent-rules.md", "dashboard.html", "check-env.ps1", "check-env.sh", "install-global.py",
                "scripts/job.py", "scripts/checks.py", "scripts/common.py", "scripts/config.json",
                *[f"checklists/{p.name}" for p in sorted((SRC / "checklists").glob("*.md"))]]
 BUILDERS = {"cf-backend-builder.md": "python", "cf-frontend-builder.md": "react"}

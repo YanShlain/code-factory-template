@@ -114,5 +114,6 @@ def finished(root: Path, stage: str = "done", **values: Any) -> None:
     write(root, "app/main.py", "X = 1\n")
     job = load(root)
     job_mod.set_baseline(root, job)
-    job.update(stage=stage, gate_source_sha=common.source_sha(root, job), gate_entries=0, **values)
+    job_mod.take_snapshot(root, job)
+    job.update({"stage": stage, "gate_source_sha": common.source_sha(root, job), "gate_entries": 0, **values})
     write(root, "factory/jobs/j/job.json", json.dumps(job))

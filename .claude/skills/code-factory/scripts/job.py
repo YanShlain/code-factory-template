@@ -15,6 +15,7 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
   job.py approve <job>                 approve-plan -> spec (only after the user approved)
   job.py answer <job> --file F         needs-info/approve-plan -> intake, with the user's reply
   job.py followup <job> --file F       change request on a finished job -> intake (new version)
+  job.py rescan <job> [--file F]       update the records after work done outside the factory, then gate + review
   job.py regate <job>                  after the user's own code edits: gate + review again
   job.py package <job>                 check the containers of a done job (runs by itself when DEPLOY is docker|k8s)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
@@ -33,6 +34,7 @@ from __future__ import annotations
 import argparse
 import ast
 import datetime as dt
+import difflib
 import json
 import os
 import re
@@ -53,6 +55,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     changed_docs,
     changed_since,
     changed_tests,
+    code_files,
     code_root,
     docs_dir,
     e2e_files,
@@ -64,6 +67,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     kind_cfg,
     lock_docs,
     manifest,
+    missing_entry,
     owner,
     pick_python,
     python_tests,
@@ -78,6 +82,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     tests_sha,
     tmp_tests,
     trace_problems,
+    walk_files,
     write_baseline,
     write_file_list,
 )
@@ -96,6 +101,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "report": {"done"},
     "done": set(),  # left only by the followup, regate and package commands
     "package": {"done", "build"},  # optional, started on a done job by 'job.py package'
+    "rescan": {"gate"},  # started on a done job by 'job.py rescan'
     "needs-human": {"build", "tests", "spec", "rejected"},
     "rejected": set(),
 }
@@ -103,12 +109,13 @@ TRANSITIONS: dict[str, set[str]] = {
 AGENT_FOR_STAGE = {
     "intake": ("cf-intake", "intake"),
     "spec": ("cf-spec-writer", "spec"),
+    "rescan": ("cf-spec-writer", "spec"),
     "tests": ("cf-test-writer", "tests"),
     "review": ("cf-reviewer", "review"),
     "report": ("cf-explainer", "report"),
 }
 
-LIVE_STAGES = {"intake", "spec", "tests", "build", "gate", "review", "package", "report"}
+LIVE_STAGES = {"intake", "spec", "rescan", "tests", "build", "gate", "review", "package", "report"}
 # After the tests stage, a change to the test files waits for cf-arbiter (and maybe the user).
 REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package"}
 ARBITER = "arbiter.md"
@@ -154,10 +161,55 @@ def log(job: dict[str, Any], frm: str, to: str, note: str = "") -> None:
 
 
 def model_for(job: dict[str, Any], key: str) -> str:
+    """Opus is for the first version of a medium or hard job, a large change, and a version's first review."""
     model = CONFIG["models"][key]
     if isinstance(model, dict):
+        if key in ("spec", "tests", "review") and (
+                job.get("size") == "small" or job["stage"] == "rescan" or (key == "review" and is_recheck(job))):
+            return str(model["easy"])
         return str(model.get(job.get("difficulty") or "medium", "sonnet"))
     return str(model)
+
+
+def is_recheck(job: dict[str, Any]) -> bool:
+    """This version was reviewed before, so the next review needs to read only what changed since."""
+    return bool(job["round"] > 1 and job.get("reviewed_version") == job["version"])
+
+
+def take_snapshot(root: Path, job: dict[str, Any]) -> None:
+    """Keep a copy of the reviewed source, so later reviews and rescans can be given the diff (git or not)."""
+    keep = state_dir(root, job["id"]) / "reviewed"
+    shutil.rmtree(keep, ignore_errors=True)
+    for p in code_files(root, job):
+        if p.stat().st_size < 1_000_000:
+            dst = keep / p.resolve().relative_to(root.resolve())
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+    job["reviewed_version"] = job["version"]
+    job["reviewed_at"] = now()
+
+
+def write_diff(root: Path, job: dict[str, Any]) -> Path | None:
+    """The commits and the source diff since the last review; None when nothing changed."""
+    old = state_dir(root, job["id"]) / "reviewed"
+    if not old.exists():
+        return None
+    before = {p.relative_to(old).as_posix(): p for p in walk_files(old)}
+    after = {p.resolve().relative_to(root.resolve()).as_posix(): p for p in code_files(root, job)}
+    diff: list[str] = []
+    for rel in sorted(set(before) | set(after)):
+        a, b = ([] if p is None else p.read_text(encoding="utf-8", errors="replace").splitlines()
+                for p in (before.get(rel), after.get(rel)))
+        diff += difflib.unified_diff(a, b, f"a/{rel}", f"b/{rel}", lineterm="")
+    if not diff:
+        return None
+    since = dt.datetime.fromisoformat(job["reviewed_at"]) - dt.timedelta(seconds=2)
+    code, commits = run_quiet(["git", "log", f"--since={since.isoformat()}", "--format=%h %ad %s", "--date=short"],
+                              root) if shutil.which("git") else (1, "")
+    out = state_dir(root, job["id"]) / f"changes-round-{job['round']}.diff"
+    out.write_text("Commits since the last review:\n" + (commits.strip() if code == 0 else "") + "\n\n"
+                   + "\n".join(diff) + "\n", encoding="utf-8")
+    return out
 
 
 def build_files(root: Path, job: dict[str, Any]) -> list[Path]:
@@ -527,6 +579,11 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if CONFIG.get("plan_approval", True) and to == "spec":
                 raise Refused("plan approval is on: move intake -> approve-plan and let the user approve")
             job["domain"] = check_clear(root, req)
+            if job["version"] > 1:
+                job["size"] = header_value(req, "SIZE").lower()
+                if job["size"] not in ("small", "large"):
+                    raise Refused("a change request needs 'SIZE: small|large' in requirements.md")
+                check_changes_section(req, job)
             kind = header_value(req, "KIND").lower()
             if kind not in CONFIG["kinds"]:
                 raise Refused(f"requirements.md needs 'KIND: {'|'.join(CONFIG['kinds'])}'")
@@ -556,6 +613,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         miss = missing_headings(design, kind_cfg(job)["spec_headings"])
         if miss:
             raise Refused(f"design.md is missing sections: {miss}")
+        if job["version"] > 1:
+            check_changes_section(design, job)
         if not (dd / "briefing.md").exists():
             raise Refused("briefing.md is missing")
         check_decisions(root)
@@ -566,6 +625,11 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
 
     elif frm == "tests":
         check_tests_and_lock(root, job)
+
+    elif frm == "rescan":
+        no_entry = missing_entry(root, job)
+        if no_entry:
+            raise Refused(no_entry)
 
     elif frm == "build":
         texts = {p: p.read_text(encoding="utf-8") if p.exists() else "" for p in build_files(root, job)}
@@ -763,6 +827,13 @@ def check_decisions(root: Path) -> None:
     if "# Design decisions and trade-offs" not in text or "Chosen:" not in text:
         raise Refused("docs/DESIGN.md needs '# Design decisions and trade-offs' with each decision: what was "
                       "chosen ('Chosen:'), the alternatives, and their advantages and disadvantages")
+
+
+def check_changes_section(path: Path, job: dict[str, Any]) -> None:
+    """A new version edits its documents in place and says what changed."""
+    heading = f"## Changes in v{job['version']}"
+    if heading not in path.read_text(encoding="utf-8"):
+        raise Refused(f"{path.name} needs '{heading}': what this version changed, with the FR and FM ids")
 
 
 def check_workplan(path: Path, job: dict[str, Any]) -> None:
@@ -1080,6 +1151,7 @@ def cmd_next(args: argparse.Namespace) -> None:
     header = (f"Job: {job['id']}. Job folder: {p['job_folder']}. Solution folder: {p['solution_folder']}. "
               f"Workspace root: {root}. Kind: {job.get('kind') or 'unknown'}. "
               f"Storage: {job.get('storage') or 'not decided'}. Deploy: {job.get('deploy') or 'not decided'}. "
+              f"Shared rules (read them first): {SCRIPTS.parent / 'agent-rules.md'}. "
               f"Round: {job['round']}. Version: {job['version']}. Layout: {p['layout']}."
               + (" Service folders: " + ", ".join(f"{s['name']} ({s['type']}) at {svc_dir(root, job, s)}"
                                                   for s in services(job)) + "." if services(job) else ""))
@@ -1104,6 +1176,20 @@ def cmd_next(args: argparse.Namespace) -> None:
         for f in ("checks.md", "review.md", "package.md"):
             if (prev / f).exists():
                 ctx.append(f"Fix what {prev / f} reports.")
+    if stage == "rescan":
+        diff = write_diff(root, job)
+        ctx.append("RESCAN: the code or a decision changed outside the factory. Follow 'Rescan' in your rules. "
+                   + (f"Changes since the last review: {diff}. " if diff else "No copy of the reviewed code or no "
+                      "change in it: use git log and the note. ")
+                   + (f"The user's note: {job['rescan_note']}." if job.get("rescan_note") else ""))
+    if stage == "review" and is_recheck(job):
+        diff = write_diff(root, job)
+        last = next((r for n in range(job["round"] - 1, 0, -1)
+                     if (r := round_dir(root, job, n) / "review.md").exists()), None)
+        ctx.append("RECHECK: this version was reviewed before. Read only "
+                   + (f"the changes since then ({diff}), " if diff else "")
+                   + (f"the open findings in {last}, " if last else "")
+                   + f"and {round_dir(root, job) / 'checks.md'}. Don't read the whole repo again.")
     if stage == "build" and "gate_entries" in job:
         ctx.append(f"Add an entry for your change to {dd / ADJUSTMENTS} (the format is in the shared rules).")
     arb = round_dir(root, job) / ARBITER
@@ -1148,7 +1234,10 @@ def cmd_next(args: argparse.Namespace) -> None:
 def cmd_advance(args: argparse.Namespace) -> None:
     root = root_dir(args)
     job = load(root, args.job)
+    reviewed = job["stage"] == "review"
     check_and_move(root, job, args.stage)
+    if reviewed:
+        take_snapshot(root, job)
     save(root, job)
     print(f"{job['id']}: now at stage '{job['stage']}' (round {job['round']})")
     if job["stage"] == "done":
@@ -1225,20 +1314,38 @@ def cmd_followup(args: argparse.Namespace) -> None:
     if is_existing(job):  # the red phase of the next version looks at tests changed from here on
         write_baseline(root, job, first=False)
         job.pop("tests_sha", None)
-    for name in ("requirements.md", "plan.md"):  # kept in place: intake updates them
+    for name in ("requirements.md", "plan.md", "design.md"):  # kept in place: intake and the spec writer edit them
         if (dd / name).exists():
             shutil.copy2(dd / name, archive / name)
-    for name in ("design.md", "briefing.md", "workplan.md", "tests.md", WALKTHROUGH, "decision.md", "rounds",
+    for name in ("briefing.md", "workplan.md", "tests.md", WALKTHROUGH, "decision.md", "rounds",
                  *[p.name for p in dd.glob("build*.md")], *[p.name for p in dd.glob("answers-*.md")]):
         if (dd / name).exists():
             os.replace(dd / name, archive / name)
     frm = job["stage"]
-    job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0, "cycle_at": now(),
+    job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0,
+                "cycle_at": now(), "size": None,
                 "change_request": str(dst), "stage": "intake"})
     log(job, frm, "intake", f"change request {dst.name}")
     save(root, job)
     print(f"{job['id']}: change request saved to {dst}; version {job['version']} starts at intake "
           f"(previous docs in {archive})")
+
+
+def cmd_rescan(args: argparse.Namespace) -> None:
+    """Code or decisions changed outside the factory: bring the records up to date, then gate and review."""
+    root = root_dir(args)
+    job = load(root, args.job)
+    if job["stage"] != "done":
+        raise Refused(f"rescan works on a done job; this one is at '{job['stage']}'")
+    if not args.file and source_sha(root, job) == job.get("gate_source_sha"):
+        raise Refused("nothing changed since the last gate; pass --file with a note to record a decision")
+    note = copy_note(root, job, "feedback", args.file) if args.file else None
+    start_cycle(job)
+    job["rescan_note"] = str(note) if note else None
+    job["stage"] = "rescan"
+    log(job, "done", "rescan", "records follow the work done outside the factory")
+    save(root, job)
+    print(f"{job['id']}: round {job['round']} at stage 'rescan'")
 
 
 def cmd_regate(args: argparse.Namespace) -> None:
@@ -1408,6 +1515,7 @@ def main() -> None:
     add("approve", cmd_approve, "job")
     add("answer", cmd_answer, "job", file={"required": True})
     add("followup", cmd_followup, "job", file={"required": True})
+    add("rescan", cmd_rescan, "job", file={})
     add("regate", cmd_regate, "job")
     add("package", cmd_package, "job")
     add("resume", cmd_resume, "job", "stage", file={"required": True})

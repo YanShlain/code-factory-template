@@ -353,6 +353,7 @@ LOCKED_DOCS: dict[str, tuple[str, ...]] = {
     "approve-plan": ("brief.md", "requirements.md", "plan.md"),
     "spec": ("design.md", "workplan.md"),
     "tests": ("tests.md",),
+    "rescan": ("requirements.md", "design.md"),
 }
 
 

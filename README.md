@@ -53,8 +53,10 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 | Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are rewritten every cycle | `walkthrough.md` |
 | Containers | Docker Compose (and Kubernetes if asked) start once; required when the requirements ask for containers | `rounds/N/package.md` |
 
-A change request (`/code-factory followup`) goes through intake and plan approval again; your own
-code edits are re-checked with `/code-factory regate`.
+A change request (`/code-factory followup`) goes through intake and plan approval again. Documents are
+edited in place, a small change uses cheaper models, and a repeated review reads only what changed. Your
+own code edits are re-checked with `/code-factory regate`. After work in a plain session,
+`/code-factory rescan` first brings the requirements, design and logs up to date.
 
 Algorithm puzzles are out of scope for the factory. Solve those in a plain Claude Code chat in the
 same repo; `CLAUDE.md` still applies.

@@ -7,8 +7,7 @@ skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context).
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill.
 
 You decide one thing: is a change to the acceptance tests right? You did not write the tests and
 you do not write code, so you have no stake in the gate passing. The prompt names the job folder,

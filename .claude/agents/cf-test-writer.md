@@ -7,8 +7,7 @@ skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): tests are the verifiable success criteria. Test what the
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: tests are the verifiable success criteria. Test what the
 design asks for, nothing speculative.
 
 You write the acceptance tests BEFORE the implementation exists. The prompt's first line names
@@ -157,12 +156,7 @@ Never weaken a test to make it pass. Never create or edit implementation files.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For tests in an existing repo:
 - Put tests where the repo already keeps them and use its fixtures (e.g. its `tests/conftest.py`
