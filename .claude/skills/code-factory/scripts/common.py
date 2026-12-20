@@ -256,6 +256,35 @@ def trace_problems(root: Path, job: dict[str, Any]) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- adjustments log
+# docs/<job>/ADJUSTMENTS.md: why each change after the first implementation was needed.
+
+ADJUSTMENTS = "ADJUSTMENTS.md"
+ENTRY_LINES = ("Change", "Why needed", "Why not right the first time", "Found when")
+
+
+def adjustment_entries(root: Path, job: dict[str, Any]) -> list[str]:
+    p = docs_dir(root, job["id"]) / ADJUSTMENTS
+    return re.split(r"^(?=## )", p.read_text(encoding="utf-8"), flags=re.M)[1:] if p.exists() else []
+
+
+def missing_entry(root: Path, job: dict[str, Any]) -> str:
+    """Why the code or tests that changed since the last passed gate lack a complete entry ('' if they don't)."""
+    if "gate_entries" not in job:
+        return ""  # still the first implementation
+    if source_sha(root, job) == job.get("gate_source_sha"):  # the tests are source files too
+        return ""
+    log = f"{CONFIG['docs_dir']}/{job['id']}/{ADJUSTMENTS}"
+    new = adjustment_entries(root, job)[job["gate_entries"]:]
+    if not new:
+        return f"{log} has no entry for what changed since the last passed gate"
+    for e in new:
+        lacks = [k for k in ENTRY_LINES if not re.search(rf"^- {k}: *\S", e, re.M)]
+        if lacks:
+            return f"{log}, entry '{e.splitlines()[0]}' lacks {lacks}"
+    return ""
+
+
 def source_sha(root: Path, job: dict[str, Any]) -> str:
     """Hash of every source file of the job (dependency and cache folders excluded)."""
     return manifest_sha(manifest(root, code_files(root, job)))

@@ -44,10 +44,12 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402  (scripts folder on sys.path first)
+    ADJUSTMENTS,
     CHECKS_FILE,
     CONFIG,
     LOCKED_DOCS,
     SCRIPTS,
+    adjustment_entries,
     changed_docs,
     changed_since,
     changed_tests,
@@ -109,7 +111,6 @@ AGENT_FOR_STAGE = {
 LIVE_STAGES = {"intake", "spec", "tests", "build", "gate", "review", "package", "report"}
 # After the tests stage, a change to the test files waits for cf-arbiter (and maybe the user).
 REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package"}
-ADJUSTMENTS = "ADJUSTMENTS.md"
 ARBITER = "arbiter.md"
 HOOK_MARK = "# code-factory pre-commit"
 MAX_DISPUTES = 2
@@ -293,7 +294,7 @@ def check_adjustment(root: Path, job: dict[str, Any], user: bool) -> None:
     """Every test decision needs a new ADJUSTMENTS.md entry; a user decision, a '- User:' line in it."""
     p = docs_dir(root, job["id"]) / ADJUSTMENTS
     text = p.read_text(encoding="utf-8") if p.exists() else ""
-    count = len(re.findall(r"^## ", text, re.M))
+    count = len(adjustment_entries(root, job))
     if count <= job.get("adjustments_seen", 0):
         raise Refused(f"add an entry for this test change to {p} first")
     last = text[text.rfind("\n## "):]
@@ -598,6 +599,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if header_value(checks, "SOURCE_SHA") != source_sha(root, job):
                 raise Refused("the code changed after the gate ran; re-run the gate")
             job["gate_source_sha"] = source_sha(root, job)
+            job["gate_entries"] = len(adjustment_entries(root, job))
         elif to == "build":
             if gate != "GATE: FAIL":
                 raise Refused("gate -> build needs a 'GATE: FAIL' checks.md for this round")
@@ -1102,6 +1104,8 @@ def cmd_next(args: argparse.Namespace) -> None:
         for f in ("checks.md", "review.md", "package.md"):
             if (prev / f).exists():
                 ctx.append(f"Fix what {prev / f} reports.")
+    if stage == "build" and "gate_entries" in job:
+        ctx.append(f"Add an entry for your change to {dd / ADJUSTMENTS} (the format is in the shared rules).")
     arb = round_dir(root, job) / ARBITER
     if stage == "tests" and job.get("dispute_decision") == "approved":
         ctx.append(f"cf-arbiter approved a test change for a dispute: apply exactly the change {arb} describes, "
@@ -1148,9 +1152,32 @@ def cmd_advance(args: argparse.Namespace) -> None:
     save(root, job)
     print(f"{job['id']}: now at stage '{job['stage']}' (round {job['round']})")
     if job["stage"] == "done":
+        add_cost(root, job)
         gone = delete_tmp_tests(root, job)
         if gone:
             print(f"deleted {len(gone)} temporary test file(s): {', '.join(gone)}")
+
+
+def start_cycle(job: dict[str, Any]) -> None:
+    """A new piece of work on a finished job: its own round, round limit and clock."""
+    job["round_base"] = job["cycle_round"] = job["round"]
+    job["round"] += 1
+    job["cycle_at"] = now()
+    job.pop("failed_gate", None)
+
+
+def add_cost(root: Path, job: dict[str, Any]) -> None:
+    """Add '- Cost:' to the ADJUSTMENTS.md entries of this cycle (the ones that have none yet)."""
+    entries = adjustment_entries(root, job)
+    if all("\n- Cost:" in e for e in entries):
+        return
+    rounds = job["round"] - job.get("cycle_round", 0)
+    secs = (dt.datetime.now() - dt.datetime.fromisoformat(job.get("cycle_at", job["created"]))).total_seconds()
+    cost = f"- Cost: a cycle of {rounds} round{'' if rounds == 1 else 's'}, {fmt_secs(secs)}"
+    p = docs_dir(root, job["id"]) / ADJUSTMENTS
+    head = p.read_text(encoding="utf-8").split("\n## ", 1)[0].rstrip("\n")
+    p.write_text(head + "\n\n" + "\n\n".join(
+        e.rstrip("\n") + ("" if "\n- Cost:" in e else f"\n{cost}") for e in entries) + "\n", encoding="utf-8")
 
 
 def copy_note(root: Path, job: dict[str, Any], prefix: str, src: str) -> Path:
@@ -1206,7 +1233,7 @@ def cmd_followup(args: argparse.Namespace) -> None:
         if (dd / name).exists():
             os.replace(dd / name, archive / name)
     frm = job["stage"]
-    job.update({"version": job["version"] + 1, "round": 1, "disputes": 0,
+    job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0, "cycle_at": now(),
                 "change_request": str(dst), "stage": "intake"})
     log(job, frm, "intake", f"change request {dst.name}")
     save(root, job)
@@ -1221,7 +1248,7 @@ def cmd_regate(args: argparse.Namespace) -> None:
     if job["stage"] not in ("review", "report", "done"):
         raise Refused(f"regate works after the gate has passed; this job is at '{job['stage']}'")
     frm = job["stage"]  # changed test files are reviewed by cf-arbiter before the gate runs
-    job["round"] += 1
+    start_cycle(job)
     job["stage"] = "gate"
     log(job, frm, "gate", "regate after the user's own code edits")
     save(root, job)

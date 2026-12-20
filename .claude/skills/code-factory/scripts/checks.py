@@ -48,6 +48,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402  (scripts folder on sys.path first)
+    ADJUSTMENTS,
     CHECKS_FILE,
     CONFIG,
     SCRIPTS,
@@ -63,6 +64,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     load_job,
     manifest,
     manifest_sha,
+    missing_entry,
     owner,
     pick_python,
     round_dir,
@@ -483,6 +485,10 @@ def cmd_job(job_id: str) -> None:
         print("[gate] BLOCKED: requirements and tests don't match:\n- " + "\n- ".join(untraced)
               + f"\ncf-test-writer fixes {CONFIG['test_map']} or adds the missing test.", file=sys.stderr)
         sys.exit(2)
+    no_entry = missing_entry(root, job)
+    if no_entry:
+        print(f"[gate] BLOCKED: {no_entry}. The agent that made the change adds it.", file=sys.stderr)
+        sys.exit(2)
     if not is_existing(job) and any(s["type"] == "python" for s in services(job)):
         code, out = run([*uv_fuzz(), "--version"], root)  # downloads it once; offline is the environment's fault
         if code != 0:
@@ -599,6 +605,10 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
             print(f"[code-factory gate] '{step_name}' failed for job {job['id']}. Fix the implementation "
                   f"(never the tests) and finish again.\n{tail(out, 40)}", file=sys.stderr)
             sys.exit(2)
+    no_entry = missing_entry(root, job)
+    if no_entry:
+        print(f"[code-factory gate] {no_entry}. Add it and finish again.", file=sys.stderr)
+        sys.exit(2)
     sys.exit(0)
 
 
@@ -613,7 +623,8 @@ def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -
     if path in [root / str(CONFIG["test_map"]), root / "docs/DESIGN.md"]:
         return "other agents keep it; describe the change in your build file"
     if dd in path.parents:
-        return None if path in [dd / f"build-{n}.md" for n in svcs] else "the approved docs are locked"
+        mine_too = [dd / ADJUSTMENTS, *[dd / f"build-{n}.md" for n in svcs]]
+        return None if path in mine_too else "the approved docs are locked"
     if root / str(CONFIG["state_dir"]).split("/")[0] in path.parents:
         return "the factory's state belongs to job.py"
     mine = owner(root, job, path)
