@@ -35,6 +35,8 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
   and ruff (`--select E,F,W,B,UP,SIM --line-length 100`) on them.
 - Never use skip, xfail, `# type: ignore`, `# noqa`, `@ts-ignore`, `@ts-expect-error`,
   `eslint-disable`, `.only` or `.todo`. The factory rejects them.
+- Each `FR-n` in requirements.md has success criteria. Turn every `Works when`, `Fails safely when` and
+  `Edge cases` item into at least one test.
 - When several answers are valid, assert validity, not one exact answer.
 
 Python test name prefixes (the factory checks that each required one exists):

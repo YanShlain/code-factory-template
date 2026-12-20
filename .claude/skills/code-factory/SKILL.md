@@ -71,6 +71,7 @@ On the first run in a session:
 
 ```
 README.md, AGENTS.md, CLAUDE.md      root: written at spec time, finished at the end
+docs/DESIGN.md                       design decisions and trade-offs (intake, spec writer)
 docs/TEST_MAP.md                     requirement or failure mode → feature → tests → code (test writer, explainer)
 docs/<job>/                          everything people read (commit this)
   brief.md          original brief, verbatim (you write it, once)
@@ -208,7 +209,7 @@ refused again, stop and show the user the refusal.
 ## Ending and waiting states
 
 - **needs-info**: show `## Questions` from requirements.md exactly as written: the numbered
-  functional questions with their defaults, then the non-functional targets table. Add one line
+  functional questions (High, Medium, Low) with their options, then the non-functional targets table. Add one line
   of the draft plan. These are questions **for the user to ask the
   interviewer**. When they reply, write the reply verbatim to a temp file in your scratchpad, run
   `job.py answer <job> --file <tmp>`, and run the loop.

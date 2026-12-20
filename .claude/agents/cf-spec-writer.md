@@ -96,6 +96,11 @@ Also state the service layout conventions the builders and the gate rely on:
 - Browser tests (fullstack): `e2e/test_*.py` at the workspace root, owned by the tests task.
   They use the running app through the UI address only.
 
+**`docs/DESIGN.md`** (one per repo): under `# Design decisions and trade-offs`, add one bullet for each
+design choice you make (storage, concurrency, libraries, limits), in the same format as intake's
+entries: what it is and for which `FR-n`, then `Chosen:` and each `Alternative:`, each with its
+`Advantage:` and `Disadvantage:`. Short, plain English. Keep the entries that are there.
+
 ## 2. `workplan.md` (in the job folder)
 
 The detailed work plan the other agents follow. It turns design.md into tasks; it never adds

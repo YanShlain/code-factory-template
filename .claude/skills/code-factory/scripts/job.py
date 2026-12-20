@@ -520,15 +520,12 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         want = {"spec": "ACCEPT", "approve-plan": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}[to]
         if decision != want:
             raise Refused(f"requirements.md DECISION is '{decision or 'missing'}', need '{want}' to move to {to}")
-        if to == "needs-info" and "## Questions" not in req.read_text(encoding="utf-8"):
-            raise Refused("NEEDS-INFO needs a '## Questions' section in requirements.md")
+        if to == "needs-info":
+            check_questions(req)
         if want == "ACCEPT":
             if CONFIG.get("plan_approval", True) and to == "spec":
                 raise Refused("plan approval is on: move intake -> approve-plan and let the user approve")
-            confidence = header_value(req, "CONFIDENCE").lower()
-            if confidence != "high":
-                raise Refused(f"ACCEPT needs 'CONFIDENCE: high' (got '{confidence or 'missing'}'); "
-                              "ask the user instead (NEEDS-INFO)")
+            job["domain"] = check_clear(root, req)
             kind = header_value(req, "KIND").lower()
             if kind not in CONFIG["kinds"]:
                 raise Refused(f"requirements.md needs 'KIND: {'|'.join(CONFIG['kinds'])}'")
@@ -560,6 +557,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             raise Refused(f"design.md is missing sections: {miss}")
         if not (dd / "briefing.md").exists():
             raise Refused("briefing.md is missing")
+        check_decisions(root)
         check_workplan(dd / "workplan.md", job)
         if is_existing(job):
             check_checks_json(dd / CHECKS_FILE, job)
@@ -688,6 +686,81 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         job["report_started"] = dt.datetime.now().timestamp() - 1  # 1 s slack for coarse file times
     log(job, frm, to)
     job["stage"] = to
+
+
+def section(text: str, heading: str) -> str:
+    """The text under a '## ' or '### ' heading, up to the next heading of the same level or higher."""
+    level = len(heading) - len(heading.lstrip("#"))
+    m = re.search(rf"^{re.escape(heading)}\b[^\n]*\n(.*?)(?=^#{{1,{level}}} |\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def table_rows(text: str) -> list[list[str]]:
+    """The data rows of the markdown tables in text (no header, no separator)."""
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in text.splitlines()
+            if ln.strip().startswith("|")]
+    rules = [i for i, r in enumerate(rows) if all(re.fullmatch(r":?-+:?", c) for c in r)]
+    return [r for i, r in enumerate(rows) if i not in rules and i + 1 not in rules]
+
+
+def check_questions(req: Path) -> None:
+    """Every functional question says how much it matters, so the user answers the blocking ones first."""
+    text = section(req.read_text(encoding="utf-8"), "## Questions")
+    if not text.strip():
+        raise Refused("NEEDS-INFO needs a '## Questions' section in requirements.md")
+    asked = re.findall(r"^\d+\..*", section(text, "### Functional"), re.M)
+    unmarked = [q[:60] for q in asked if not re.search(r"\b(High|Medium|Low)\b", q)]
+    if unmarked:
+        raise Refused(f"mark each question High, Medium or Low: {unmarked}")
+
+
+CRITERIA = ("Works when", "Fails safely when", "Edge cases")
+
+
+def check_clear(root: Path, req: Path) -> list[str]:
+    """Intake may accept only when nothing is left to guess: the whole brief is covered, every
+    requirement has success criteria, no question is open and the decisions are logged. Returns the domains."""
+    text = req.read_text(encoding="utf-8")
+    ask = "; ask the user instead (NEEDS-INFO)"
+    known = sorted(p.stem for p in (SCRIPTS.parent / "checklists").glob("*.md"))
+    domains = [d.strip() for d in header_value(req, "DOMAIN").lower().split(",") if d.strip()]
+    if not domains or any(d not in known for d in domains):
+        raise Refused(f"requirements.md needs 'DOMAIN: ' with one or more of {known}")
+    if section(text, "## Questions").strip():
+        raise Refused("requirements.md still has open questions" + ask)
+    frs, nfrs = items(req, "FR"), items(req, "NFR")
+    if not frs:
+        raise Refused("requirements.md has no FR-n")
+    trace = table_rows(section(text, "## Brief trace"))
+    if not trace:
+        raise Refused("requirements.md needs '## Brief trace': a table of each brief sentence and the FR or NFR "
+                      "that covers it")
+    for row in trace:
+        ids = re.findall(r"\bN?FR-\d+\b", row[-1])
+        if not ids and not row[-1].lower().startswith("context"):
+            raise Refused(f"no requirement covers this part of the brief: '{row[0]}'" + ask)
+        unknown = [i for i in ids if i not in frs and i not in nfrs]
+        if unknown:
+            raise Refused(f"'## Brief trace' names {unknown}, which the requirements don't define")
+    missing = [f"{i}: {c}" for i, body in frs.items() for c in CRITERIA
+               if not re.search(rf"{c}\**:\**\s*[^\s*-]", body) and not re.search(rf"{c}\**:\**\s*\n\s+[-*] \S", body)]
+    if missing:
+        raise Refused(f"requirements without success criteria: {missing}")
+    answers = table_rows(section(text, "## Clarifications"))
+    guessed = [r[1] for r in answers if len(r) > 3 and "not asked" in r[-1].lower()]
+    if guessed:
+        raise Refused(f"intake may not answer for the user (default not asked): {guessed}" + ask)
+    if answers:
+        check_decisions(root)
+    return domains
+
+
+def check_decisions(root: Path) -> None:
+    p = root / "docs" / "DESIGN.md"
+    text = p.read_text(encoding="utf-8") if p.exists() else ""
+    if "# Design decisions and trade-offs" not in text or "Chosen:" not in text:
+        raise Refused("docs/DESIGN.md needs '# Design decisions and trade-offs' with each decision: what was "
+                      "chosen ('Chosen:'), the alternatives, and their advantages and disadvantages")
 
 
 def check_workplan(path: Path, job: dict[str, Any]) -> None:
@@ -1020,7 +1093,7 @@ def cmd_next(args: argparse.Namespace) -> None:
         notes = sorted(dd.glob("answers-*.md"), key=lambda q: int(q.stem.split("-")[1]))
         if notes:
             ctx.append(f"The user's latest reply to your questions or plan: {notes[-1]}")
-    if stage in ("spec", "review"):
+    if stage in ("intake", "spec", "review"):
         ctx.append(f"Domain checklists (input variants and paths per kind of app): {SCRIPTS.parent / 'checklists'}.")
     if job.get("change_request") and stage in ("intake", "spec", "tests", "build", "review", "report"):
         ctx.append(f"This version implements the change request in {job['change_request']}.")

@@ -37,6 +37,7 @@ def write_spec_job(root: Path, headings: list[str]) -> None:
     (dd / "workplan.md").write_text(
         "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n",
         encoding="utf-8")
+    (root / "docs/DESIGN.md").write_text("# Design decisions and trade-offs\n\n- x\n  - Chosen: x\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("agents\n", encoding="utf-8")
     (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
 
