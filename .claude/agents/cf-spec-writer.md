@@ -51,6 +51,15 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   constraint for SQLite; the write lock for a JSON file; never check-then-act).
 - `## Security`: trust boundaries, input validation rules applied on the server, abuse cases and
   how each is blocked.
+- `## Input variants`: first name the domain checklist you used (the prompt gives the folder:
+  `crud-api.md`, `proxy.md`, `worker.md`, `cli.md` or `ui.md`; one or two that fit). Then, for
+  each input the app accepts, a table `input | variant | rule that handles it`: the other ways
+  the same input can arrive (case, whitespace, encodings, duplicates, wrong types, empty or huge
+  values, plus the checklist's items). Each row is handled, or marked "known limitation".
+  Input that can't be fully checked is rejected, unless the brief says otherwise. A job with
+  nothing to list writes "n/a" and one line why.
+- `## Paths`: every path a request or job can take, including the error paths (the checklist
+  names the usual ones), with its timeout for each phase. Every path has at least one `FM-n`.
 - `## Failure Modes`: numbered `FM-1`, `FM-2`, ... Each is a concrete way the system can go
   wrong (concurrent writes, invalid or hostile input, missing or expired data, protocol/caching
   surprises, dependency down). Each has two lines the test writer turns directly into one

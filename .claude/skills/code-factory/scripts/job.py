@@ -929,6 +929,8 @@ def cmd_next(args: argparse.Namespace) -> None:
         notes = sorted(dd.glob("answers-*.md"), key=lambda q: int(q.stem.split("-")[1]))
         if notes:
             ctx.append(f"The user's latest reply to your questions or plan: {notes[-1]}")
+    if stage in ("spec", "review"):
+        ctx.append(f"Domain checklists (input variants and paths per kind of app): {SCRIPTS.parent / 'checklists'}.")
     if job.get("change_request") and stage in ("intake", "spec", "tests", "build", "review", "report"):
         ctx.append(f"This version implements the change request in {job['change_request']}.")
     if stage == "build" and job["round"] > 1:

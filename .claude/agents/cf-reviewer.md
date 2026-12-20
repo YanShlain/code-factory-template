@@ -28,7 +28,8 @@ the `## Independent check` section below, and go through checklist items 1-7.
 and finish the review. You may add findings, but don't drop a pass 1 finding because a builder
 explains it: drop it only if the code proves it wrong, and say where.
 
-Write exactly one file, `<job folder>/rounds/<N>/review.md`. The first line is exactly
+Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one entry in
+`ADJUSTMENTS.md`, see below). The first line is exactly
 `VERDICT: PASS`, `VERDICT: CHANGES` or `VERDICT: MISREAD`. Then a checklist with a one-line finding per item (write
 "n/a" where an item doesn't apply to this kind):
 
@@ -86,6 +87,19 @@ claims that matter (invariants, failure modes, security); a false one is a findi
 
 Use MISREAD when requirements.md contradicts or drops something the brief or an answer asks for,
 and no answer or feedback from the user explains it. Builders can't fix that: the user decides.
+
+Three rules make each round count:
+- **Sweep the class.** When a finding is one case of a class (one encoding, one header, one
+  input form), check every case of that class in design.md's `## Input variants` and the domain
+  checklist (the prompt gives the folder), and report all of them in this round. Finding one
+  case per round is a review bug.
+- **Every path.** Review each path in design.md's `## Paths` (error paths, pass-through,
+  timeouts) with the same depth as the main one.
+- **Repeated nits.** Read `## Nits` in the earlier rounds' review.md. A nit that is there again
+  becomes a required change (CHANGES) when it takes under about 15 minutes to fix (e.g. a
+  function with 9 parameters); add one entry for it to the job's `ADJUSTMENTS.md` (change, why
+  needed, why not right the first time, found when). A longer one stays a nit, marked "for the
+  walkthrough's would-do-next".
 
 Use CHANGES only for real problems: a contract mismatch, a broken invariant under concurrency, a
 missing server-side validation, wrong protocol semantics, an SLA miss, test gaming, speculative

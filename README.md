@@ -63,7 +63,7 @@ same repo; `CLAUDE.md` still applies.
 
 | Path | Purpose |
 |---|---|
-| `.claude/skills/code-factory/` | The orchestrator (`SKILL.md`), the state machine and gate scripts, the dashboard |
+| `.claude/skills/code-factory/` | The orchestrator (`SKILL.md`), the state machine and gate scripts, the dashboard, and `checklists/` (input variants and paths per kind of app: CRUD API, proxy, worker, CLI, UI) |
 | `.claude/agents/cf-*.md` | Intake, spec writer, test writer, backend and frontend builders, reviewer, arbiter (test changes), explainer |
 | `.claude/settings.json` | Builder hooks: the write guard and the gate check before a builder finishes |
 | `.claude/skills/karpathy-guidelines/` | Coding guidelines every agent follows |
