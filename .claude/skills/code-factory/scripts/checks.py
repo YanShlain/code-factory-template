@@ -144,7 +144,7 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
                   "--extend-exclude", f".claude,factory,{tmp}*.py", "."], None),  # a root service holds the factory too
         ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache),
                            "--exclude", rf"(^|[/\\]){tmp}[^/\\]*\.py$", "app", "tests"], None),
-        ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "--strict-markers",
+        ("pytest", [uv, "run", "--quiet", "pytest", "tests", "-q", "--tb=short", "--strict-markers",
                     "-p", "no:cacheprovider", "--durations=5"],
          CONFIG["pytest_timeout_seconds"]),
     ):

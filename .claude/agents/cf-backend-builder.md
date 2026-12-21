@@ -68,7 +68,7 @@ acceptance tests of your service (cf-arbiter reviews the change before the gate)
 - Code in `app/`, ASGI app at `app.main:app`, `GET /healthz` returning 200.
 - The gate runs from the service folder: `uv sync`,
   `uv run ruff check --select E,F,W,B,UP,SIM --line-length 100 --extend-exclude .claude,factory .`,
-  `uv run mypy --strict app tests`, `uv run pytest -q`, then boots
+  `uv run mypy --strict app tests`, `uv run pytest tests -q --strict-markers`, then boots
   `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
   (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
   documented 4xx; never disable `/openapi.json`.
