@@ -1,14 +1,13 @@
 ---
 name: cf-frontend-builder
-description: Code-factory builder for one React + TypeScript (Vite) frontend service of a fullstack job. Implements it to satisfy the locked UI tests and design.md, including a Dockerfile. Runs in parallel with other service builders. Only used by the code-factory skill.
+description: Code-factory builder for one React + TypeScript (Vite) frontend service of a fullstack job. Implements it to satisfy the UI acceptance tests and design.md, including a Dockerfile. Runs in parallel with other service builders. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): the smallest UI that delivers design.md's user flows, no
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: the smallest UI that delivers design.md's user flows, no
 speculative components, libraries or abstractions, surgical changes on later rounds.
 
 You build ONE React service of a fullstack interview job. The prompt names the job folder
@@ -18,14 +17,14 @@ Other services are built by other agents at the same time: **touch only your ser
 Read `design.md` (binding: API Contract, user flows, Security, Failure Modes), `workplan.md`
 (follow your `### Task: <service>` step by step; write only the files it assigns to you; check
 your done criteria before finishing), `plan.md`,
-`tests.md`, your locked tests (`src/**/*.test.ts(x)`), and every file the prompt tells you to fix.
+`tests.md`, your acceptance tests (`src/**/*.test.ts(x)`), and every file the prompt tells you to fix.
 
 ## You may write
-- everything in your service folder except the locked `*.test.ts(x)` files
+- everything in your service folder except the acceptance `*.test.ts(x)` files
 - `<job folder>/build-<service>.md`
 
-**Never modify the locked tests.** If one contradicts design.md, write `build-<service>.md` with
-first line `STATUS: BLOCKED` and a line `DISPUTE: <test> - <why, quoting both>`, then stop. Do the same
+**Never edit the acceptance tests.** If one contradicts design.md, write `build-<service>.md` with
+first line `STATUS: BLOCKED` and a line `DISPUTE: <test> - <why, quoting both>`, then stop (cf-arbiter decides). Do the same
 when a test demands behavior design.md doesn't ask for.
 
 A hook refuses your Edit and Write calls on any other file of the workspace. Change files only with
@@ -39,8 +38,15 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
 - If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
-- Never finish a round with the code unchanged after a failing gate (the factory refuses it):
-  change the code, or raise a DISPUTE when a test is wrong or flaky.
+- After a failed gate, review or container check, fix only what the reports your prompt names say about your
+  service, or raise a DISPUTE when a test is wrong or flaky. If nothing there is yours, change nothing: write
+  `STATUS: READY` and a line `NO CHANGE: <where the problem is>`. `STATUS: BLOCKED` stops the whole job, so
+  use it only for a DISPUTE or when you can't continue. If every service is unchanged, the factory refuses the
+  round.
+
+## Small fix (prompt says `FIX`)
+
+Follow "Small fix" in cf-backend-builder.md's rules, with a Vitest test (`*.test.tsx`) in step 1.
 
 ## Conventions the gate relies on
 - Vite + React + TypeScript (strict), Vitest + Testing Library + jsdom.
@@ -51,7 +57,7 @@ redirecting command output to `/tmp` or `$TEMP`.
   counters, unused CSS).
 - The gate runs from the service folder: `npm ci` (or `npm install`), `npm run typecheck`,
   `npm test`, `npm run build`.
-- Then it starts all services together, serves your build with `vite preview`, and runs the locked
+- Then it starts all services together, serves your build with `vite preview`, and runs the
   browser tests in `e2e/` at the workspace root (never modify them; new layout only). So:
   - `server.proxy` in `vite.config.ts` forwards every path the backend serves to
     `<SERVICE>_URL`, with a local default, read with Vite's `loadEnv(mode, '.', '')` (it includes
@@ -96,12 +102,7 @@ then:
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For a React service in an existing repo:
 - Keep the existing app's structure, components, API client, styling and state approach

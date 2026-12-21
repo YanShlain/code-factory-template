@@ -7,38 +7,57 @@ skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): tests are the verifiable success criteria. Test what the
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: tests are the verifiable success criteria. Test what the
 design asks for, nothing speculative.
 
 You write the acceptance tests BEFORE the implementation exists. The prompt's first line names
 the job folder, the solution folder, the kind and the round. Read `design.md` (binding),
 `workplan.md` (your `### Task: tests`, its file ownership and done criteria), `requirements.md`,
-`plan.md`, and if present the build files (a builder DISPUTE) and the change
-request the prompt names.
+`plan.md`, and if present the change request and the `arbiter.md` the prompt names.
 
 ## Rules
 
-- Import only the public contract. Test observable behavior, never private helpers.
+- **Black-box tests only.** Cover every edge case, with as many tests as that needs, but a test may
+  change only:
+  - the **input** (request, body, headers, CLI arguments)
+  - the **system configuration** (config file, environment variables, limits)
+  - the **responses of external services** (a fake upstream or stub: errors, slow answers, odd data)
+
+  It checks only what is visible from outside: the response or output, the logs or files the app
+  writes, and what reached the fake external service. Never patch or call internal functions, and
+  never check how the code is structured: a refactor must not break a test.
+- Every test's docstring starts with the `FR-n`, `NFR-n` or `FM-n` it checks. No id to name means no test.
+- Extra tests you only need while working go in `tmp_test_*.py` files. They are git-ignored, not
+  acceptance tests, and deleted when the job is done. Run one by its file name: pytest skips them otherwise.
 - Deterministic: fixed random seeds, no sleeps for timing, no network beyond localhost.
 - Python tests are fully typed (`-> None`, typed helpers), because the gate runs `mypy --strict`
   and ruff (`--select E,F,W,B,UP,SIM --line-length 100`) on them.
 - Never use skip, xfail, `# type: ignore`, `# noqa`, `@ts-ignore`, `@ts-expect-error`,
   `eslint-disable`, `.only` or `.todo`. The factory rejects them.
+- Each `FR-n` in requirements.md has success criteria. Turn every `Works when`, `Fails safely when` and
+  `Edge cases` item into at least one test.
 - When several answers are valid, assert validity, not one exact answer.
 
+**No duplicates.** One test may prove several things: a success criterion, a design scenario and a failure
+mode. Before you write a test, look for one that already sends that input. If there is one, extend it (or add
+a parametrize case), name every id it covers in its docstring (`"""FR-4, FM-11: ..."""`) and list it in each
+of their rows in the test map. When a failure mode and a criterion need the same input, write only the
+`test_risk_*` test. Two tests that would fail for the same bug are one too many.
+
 Python test name prefixes (the factory checks that each required one exists):
-- `test_example_*`: every Example scenario, with Given/When/Then comments.
+- `test_example_*`: every Example scenario, with Given/When/Then comments. For a backend job these go
+  through the external interface and also check status codes, headers and error bodies.
 - `test_edge_*`: every Boundary and Trap scenario.
-- `test_perf_*`: inputs at the agreed maximum, built outside the timed region, asserting the
+- `test_perf_*` (only when an NFR has a performance number; otherwise write none): inputs at the agreed maximum, built outside the timed region, asserting the
   design's budget. Time only the app's own work: one in-process client created once and reused,
   a warm-up first, then time just the calls (never create apps, clients or threads inside the
   timed region). Measure once per module and share the result between tests that need it. A
   laptop under load is noisy: the measurement must leave the harness's own cost far below the
   budget.
-- `test_api_*`: the external interface end to end, including status codes,
-  headers and error bodies.
-- `test_risk_*`: **exactly one per `FM-n` in design.md's Failure Modes**. The
+- `test_api_*` (fullstack only): the backend's external interface end to end, including status
+  codes, headers and error bodies.
+- `test_risk_*`: every `FM-n` in design.md's Failure Modes needs one test that proves it (see "No
+  duplicates"). The
   docstring starts with the id, e.g. `"""FM-3: two concurrent writers on the same unique key."""`.
   Use the FM's `Trigger:` exactly and assert its `Expect:`; never invent a milder trigger. Ask
   yourself: would this test fail if the protection were missing? If not, it protects nothing.
@@ -70,6 +89,8 @@ Per service listed in requirements.md's SERVICES line:
   - one test per flow in design.md's User Flows, driven through the UI from `page.goto("/")` to
     the result the user came for, plus one that shows a server-side error reaching the user.
     Nothing is mocked. Keep it to 2-4 tests: details belong in the service tests.
+  - to tick a box, use `click()` and then `expect(box).to_be_checked()` (or `not_to_be_checked()`), never
+    `check()` / `uncheck()`: those fail when the box changes only after the server replies
   - find elements only by the roles and texts design.md names; wait with `expect(...)`, never
     with sleeps
   - all tests share one running app: each uses its own data and none relies on another's
@@ -88,10 +109,43 @@ the gate run it every round, so every second counts several times:
 - one test per behavior; put slow tests (real processes, perf) in their own file so a builder can
   skip them while iterating
 
+## Feature tags
+
+Every Python test (browser tests excepted) carries one plain pytest marker for its feature, e.g.
+`@pytest.mark.redaction`, or `pytestmark = pytest.mark.redaction` for a whole file. Register each tag
+in `tests/conftest.py` (the gate runs with `--strict-markers`, so a typo fails):
+
+```python
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "redaction: secrets are removed from requests")
+```
+
+Agents then run one feature with `pytest -m redaction`. Use 3-8 features for a small app.
+
+## Also write `docs/TEST_MAP.md` (one per repo)
+
+A `## <job id>` section with this table, one row for every `FR-n` in requirements.md and every `FM-n`
+in design.md. Keep it current on every change, and leave other jobs' sections and any extra column
+(`Code`) as they are. The factory refuses a row without a test and a test that doesn't exist.
+
+```
+## <job id>
+
+| Requirement | Feature | Tests |
+|---|---|---|
+| FR-1 | redaction | `test_example_key_is_removed`, `test_edge_empty_body` |
+```
+
 ## Also write `tests.md` (job folder)
 
 First line `STATUS: READY`, then a table mapping each design scenario, user flow and `FM-n` to its
-test(s), plus the perf inputs and budget.
+test(s), plus the perf inputs and budget when there are perf tests.
+
+## Change requests
+
+Change the tests in place: edit or extend the existing test files, and remove the tests this change
+makes obsolete (list them in `tests.md` under `## Removed tests`, with the reason). Add a new test file
+only for a new area, never one per version.
 
 ## Red phase
 
@@ -103,27 +157,24 @@ Also run ruff on your Python tests (browser tests included). Never run the Playw
 browser tests run at the gate. React tests run from the first gate, after the builder installs
 dependencies.
 
-On a DISPUTE from a builder (build-*.md) or the reviewer (the last round's review.md), re-read
-design.md:
-- If the test misstated the design, fix it and add a `## Dispute resolution` section to
-  tests.md (which test changed and why).
-- If the test is right, keep it and explain.
+You don't rule on a DISPUTE from a builder or the reviewer: cf-arbiter does. When the prompt says
+cf-arbiter approved a test change, apply exactly the change its `arbiter.md` describes (section
+`## Test change`), nothing more. The reason is already logged in ADJUSTMENTS.md.
+
+Before you reply, run the `check-tests` command from your prompt. It runs the factory's own checks (names,
+tags, test map, ruff, red phase) and changes nothing. Fix what it refuses and run it again.
 
 Never weaken a test to make it pass. Never create or edit implementation files.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For tests in an existing repo:
 - Put tests where the repo already keeps them and use its fixtures (e.g. its `tests/conftest.py`
   and test client). Only new or changed test files count for the required name prefixes; you
-  may add tests to existing files, but never weaken or delete existing tests.
+  may add tests to existing files, but never weaken or delete existing tests, except those a
+  change request makes obsolete (see Change requests).
 - Ruff runs on your new or changed Python test files; mypy only if checks.json runs it.
 - Red phase: run only this version's new or changed tests with the repo's runner from the
   service folder (e.g. `uv run pytest <files> -q -p no:cacheprovider`); they must fail.

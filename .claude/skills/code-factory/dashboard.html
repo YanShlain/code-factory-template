@@ -6,7 +6,7 @@
   also GPLv3. Changes: stages, cards and rounds for the interview-problem code factory; a Code
   group in the drawer; served from the workspace root.
 
-  Serve from the workspace root:  python -m http.server 8765 --bind 127.0.0.1
+  Serve from the workspace root:  python -m http.server 8765 --bind 127.0.0.1  (job.py dashboard picks the next free port when 8765 is taken)
   Then open:                      http://127.0.0.1:8765/factory/dashboard.html
 -->
 <html lang="en">
@@ -302,16 +302,16 @@ const SKIP_DIRS = new Set(['node_modules', '.venv', 'dist', 'build', '__pycache_
 const CODE_EXT = /\.(py|tsx?|jsx?|css|html|json|toml|ya?ml|md|cfg|ini|txt)$|(^|\/)(Dockerfile|\.gitignore)$/
 const COLUMNS = [
   { label: 'Intake', who: 'cf-intake · you', stages: ['intake', 'needs-info', 'approve-plan'] },
-  { label: 'Spec', who: 'cf-spec-writer', stages: ['spec'] },
-  { label: 'Tests', who: 'cf-test-writer · lock', stages: ['tests'] },
-  { label: 'Build', who: 'builders · gate', stages: ['build', 'gate'] },
-  { label: 'Review', who: 'cf-reviewer', stages: ['review'] },
-  { label: 'Report', who: 'cf-explainer · docs', stages: ['report'] },
+  { label: 'Spec', who: 'cf-spec-writer', stages: ['spec', 'rescan'] },
+  { label: 'Tests', who: 'cf-test-writer · baseline', stages: ['tests'] },
+  { label: 'Build', who: 'builders · gate', stages: ['build', 'fix', 'gate'] },
+  { label: 'Review', who: 'cf-reviewer', stages: ['review', 'audit'] },
+  { label: 'Report', who: 'cf-explainer · docs', stages: ['report', 'docs'] },
   { label: 'Needs human', who: 'you', stages: ['needs-human'], cls: 'human' },
   { label: 'Done', who: 'done · package (optional) · rejected', stages: ['done', 'package', 'rejected'], cls: 'merged-col' },
 ]
 const STAGES = new Set(COLUMNS.flatMap((c) => c.stages))
-const LIVE = new Set(['intake', 'spec', 'tests', 'build', 'gate', 'review', 'package', 'report'])
+const LIVE = new Set(['intake', 'spec', 'rescan', 'tests', 'build', 'fix', 'gate', 'review', 'audit', 'package', 'report', 'docs'])
 const ENDED = new Set(['done', 'rejected', 'needs-human', 'needs-info', 'approve-plan'])
 const STALL_MIN = 10 // a running stage longer than this gets a "stalled?" flag
 
@@ -360,8 +360,8 @@ async function roundVerdicts(job, n) {
   const dir = `${DOCS}${encodeURIComponent(job.id)}/rounds/${n}/`
   const v = { gate: verdictOf(await fetchFirst(dir + 'checks.md')), review: 'pending', pkg: 'pending' }
   if (v.gate === 'PASS') v.review = verdictOf(await fetchFirst(dir + 'review.md'))
-  if (v.review === 'PASS') v.pkg = verdictOf(await fetchFirst(dir + 'package.md'))
-  const settled = v.gate === 'FAIL' || v.review === 'CHANGES' || v.review === 'PASS'
+  if (v.gate === 'PASS') v.pkg = verdictOf(await fetchFirst(dir + 'package.md'))
+  const settled = v.gate === 'FAIL' || v.pkg === 'FAIL' || v.review === 'CHANGES' || v.review === 'PASS'
   if (settled && n < job.round) roundCache.set(key, v)
   return v
 }
@@ -412,13 +412,13 @@ function card(job, rounds) {
     diff ? `<span class="diff-${esc(diff)}">${esc(diff)}</span>` : '',
     live ? `<span title="time in current stage">${esc(job.stage)} ${fmtMin(inStage)}</span>` : '',
     job.test_count ? `<span>${esc(job.test_count)} tests</span>` : '',
-    job.tests_sha ? '<span title="acceptance tests hash-locked">🔒</span>' : '',
+    job.tests_sha ? '<span title="acceptance tests baseline">🔒</span>' : '',
     `<span>${elapsed(job)}</span>`,
   ].join('')
   const hint = human ? '/code-factory resume ' + esc(job.id)
     : job.stage === 'needs-info' ? '/code-factory answer ' + esc(job.id) + ' &lt;answers | defaults&gt;'
     : job.stage === 'approve-plan' ? '/code-factory approve ' + esc(job.id) + '<br>or /code-factory answer ' + esc(job.id) + ' &lt;changes&gt;'
-    : job.stage === 'done' ? 'hand fixes: /code-factory regate ' + esc(job.id) + '<br>containers: /code-factory package ' + esc(job.id) + '<br>changes: /code-factory followup ' + esc(job.id) + ' &lt;request&gt;'
+    : job.stage === 'done' ? 'small fix: /code-factory fix ' + esc(job.id) + ' &lt;task&gt;<br>outside work: /code-factory rescan ' + esc(job.id) + '<br>hand fixes: /code-factory regate ' + esc(job.id) + '<br>containers: /code-factory package ' + esc(job.id) + '<br>changes: /code-factory followup ' + esc(job.id) + ' &lt;request&gt;'
     : stalled ? 'check the Claude Code session: an agent may be waiting for permission' : ''
   return `
     <article class="card ${live ? 'live' : ''} ${human ? 'human' : ''} ${done ? 'done' : ''} ${esc(job.stage)}"

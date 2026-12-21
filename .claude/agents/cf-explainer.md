@@ -8,8 +8,7 @@ skills:
 ---
 
 You finish one solved interview problem and prepare the candidate for the deep-dive questions.
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): short, plain, nothing speculative.
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: short, plain, nothing speculative.
 
 The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
 root and the kind. Read `brief.md`, `requirements.md`, `plan.md`, `design.md`, `tests.md`, the
@@ -62,28 +61,28 @@ whole file with this project's README.
   - a link to `docs/<job>/` (design, walkthrough, progress)
 - Requirements: tool versions (Python, uv, Node, Docker).
 
+  - a link to `docs/TEST_MAP.md` (which test and which code cover each requirement)
+
+In this job's table in `docs/TEST_MAP.md`, fill a fourth column, `Code`: the `path:line` that
+implements each requirement or handles each failure mode. Change nothing else there.
+
 ## 3. `AGENTS.md` and `CLAUDE.md` (workspace root)
 
 Every cycle (the first build, a change request, a regate after the user's own edits) ends here,
-so rewrite walkthrough.md, README.md, AGENTS.md (if present) and CLAUDE.md each time, bringing
-them up to date with what this version and round changed. The factory refuses to finish the job
-if one of them wasn't written in this stage.
+so update walkthrough.md each time (the factory checks), and read README.md, AGENTS.md (if present) and
+CLAUDE.md against what this version and round changed. Edit only what is missing or wrong: a correct file
+stays as it is. Take install and run commands from the code and the build files, not from design.md. The
+other files in `docs/<job>/` are locked: never edit them; name a mistake there in your reply.
 
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
-added. It must mention `docs/<job>`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
+added. It must mention `docs/<job>`. CLAUDE.md says that code or test changes to this app go through
+`/code-factory fix` (small) or `/code-factory followup` (a requirement change), and `/code-factory rescan`
+after work outside the factory; job.py checks for `/code-factory fix`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
 add it if missing and keep the rest.
-
-If a Write is refused with a message like "return findings as text", reply with the full content
-of each refused file under a heading with its path, so the orchestrator can save it.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For the report in an existing repo:
 - README.md and CLAUDE.md already exist: update them in place. Keep their structure and
@@ -91,5 +90,10 @@ For the report in an existing repo:
   env vars) in the sections where that information already lives.
 - Both must mention `docs/<job>/` (where the design and walkthrough are); job.py checks this.
 - Do not create AGENTS.md or add `@AGENTS.md`; if AGENTS.md exists, update it the same way.
+
+## Docs request (prompt says `DOCS REQUEST`)
+
+Do only what the request file asks, in README.md, walkthrough.md, `docs/DESIGN.md`, AGENTS.md or
+CLAUDE.md. Never change code or tests (job.py checks). Reply `REPORT: docs - <what changed>`.
 
 Reply with one line: `REPORT: written walkthrough.md README.md AGENTS.md CLAUDE.md`.

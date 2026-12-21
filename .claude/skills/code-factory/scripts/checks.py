@@ -4,8 +4,8 @@
 Modes (run from the workspace root):
   checks.py <job>              Gate one job at stage "gate". Writes docs/<job>/rounds/N/checks.md
                                (and the full log in factory/jobs/<job>/). Exit 0 PASS, 1 FAIL,
-                               2 BLOCKED (approved docs changed, or no browser for the e2e tests;
-                               no checks.md is written).
+                               2 BLOCKED (approved docs changed, test files changed since the
+                               baseline, or no browser for the e2e tests; no checks.md is written).
   checks.py --package <job>    Optional container check at stage "package": docker compose up --wait,
                                then down; plus kubectl apply + wait when the job asked for
                                Kubernetes. Writes rounds/N/package.md. Exit 0 PASS, 1 FAIL,
@@ -20,14 +20,14 @@ Modes (run from the workspace root):
                                does nothing for other agents or the main session.
   checks.py                    Legacy whole-project mode (ruff, mypy, pytest on src/ + tests/).
 
-Gate steps: files exist, test lock, forbidden patterns, then per service:
+Gate steps: files exist, test baseline, forbidden patterns, then per service:
   python: uv sync, ruff, mypy --strict app tests, pytest, smoke boot (GET /healthz), contract fuzz
           (schemathesis against /openapi.json: no 5xx, no hang)
   react:  npm ci|install, npm run typecheck, npm test, npm run build
 and, for a fullstack job, the browser tests against all services running together.
 
 Existing-repo jobs (layout "existing") keep the repo's own toolchain: per service, the gate runs
-the steps declared in docs/<job>/checks.json (locked with the tests) from the service's folder,
+the steps declared in docs/<job>/checks.json (part of the tests baseline) from the service's folder,
 plus its optional smoke boot; only suppressions added by the job count as forbidden.
 """
 
@@ -48,10 +48,12 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402  (scripts folder on sys.path first)
+    ADJUSTMENTS,
     CHECKS_FILE,
     CONFIG,
     SCRIPTS,
     changed_docs,
+    changed_tests,
     code_files,
     code_root,
     docs_dir,
@@ -62,14 +64,17 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     load_job,
     manifest,
     manifest_sha,
+    missing_entry,
     owner,
     pick_python,
     round_dir,
+    service_sha,
     services,
     source_sha,
     state_dir,
     svc_dir,
     tests_sha,
+    trace_problems,
     write_file_list,
 )
 
@@ -116,11 +121,11 @@ def common_steps(root: Path, job: dict[str, Any], steps: list[Step], only: str |
         steps.append((name, ok, out))
         return ok
 
-    locked = job.get("tests_sha", "")
-    same = bool(locked) and tests_sha(root, job) == locked
-    if not step("test lock", same, "" if same else
-                "The acceptance tests differ from the locked version. Restore them; only cf-test-writer may "
-                "change tests (raise a DISPUTE in your build file instead)."):
+    baseline = job.get("tests_sha", "")
+    same = bool(baseline) and tests_sha(root, job) == baseline
+    if not step("test baseline", same, "" if same else
+                "The acceptance tests differ from the baseline. Never edit the acceptance tests: put them "
+                "back and propose a change with a DISPUTE in your build file; cf-arbiter decides."):
         return False
     hits = forbidden_hits(root, job)
     if only:  # a parallel builder is only responsible for its own service folder
@@ -132,13 +137,16 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
     steps: list[Step] = []
     uv = tool("uv")
     cache = state_dir(root, job["id"]) / ".mypy_cache"
+    tmp = CONFIG["tmp_test_prefix"]  # temporary tests: pytest skips them too, unless run by file name
     for name, cmd, timeout in (
         ("uv sync", [uv, "sync", "--quiet"], None),
         ("ruff", [uv, "run", "--quiet", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
                   "--line-length", str(CONFIG["ruff_line_length"]),
-                  "--extend-exclude", ".claude,factory", "."], None),  # a root service holds the factory too
-        ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache), "app", "tests"], None),
-        ("pytest", [uv, "run", "--quiet", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider", "--durations=5"],
+                  "--extend-exclude", f".claude,factory,{tmp}*.py", "."], None),  # a root service holds the factory too
+        ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache),
+                           "--exclude", rf"(^|[/\\]){tmp}[^/\\]*\.py$", "app", "tests"], None),
+        ("pytest", [uv, "run", "--quiet", "pytest", "tests", "-q", "--tb=short", "--strict-markers",
+                    "-p", "no:cacheprovider", "--durations=5"],
          CONFIG["pytest_timeout_seconds"]),
     ):
         started = time.monotonic()
@@ -421,7 +429,11 @@ def summary_line(out: str) -> str:
 
 def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps: list[Step]) -> list[str]:
     lines = [f"{verdict}", f"ROUND: {job['round']}", f"SOURCE_SHA: {source_sha(root, job)}",
-             f"TESTS_SHA: {tests_sha(root, job)}", ""]
+             f"TESTS_SHA: {tests_sha(root, job)}"]
+    failed = [s for s in steps if not s[1]]
+    # The service to fix. A browser test or a shared check names none: any service can be the cause.
+    where = [s["name"] for s in services(job) if failed and failed[0][0].startswith(f"{s['name']}: ")]
+    lines += [f"FAILED_IN: {n}" for n in where if name == "checks.md"] + [""]
     for step_name, passed, out in steps:
         extra = f" - {summary_line(out)}" if "pytest" in step_name and summary_line(out) else ""
         secs = f" ({TIMES[step_name]:.0f} s)" if step_name in TIMES else ""
@@ -430,7 +442,6 @@ def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps
     slow = [f"{n}: {s:.0f} s" for n, s in TIMES.items() if re.search(r"pytest|: test$", n) and s > budget]
     if slow:
         lines += ["", f"## Over the test-time budget ({budget} s per test run)", *[f"- {x}" for x in slow]]
-    failed = [s for s in steps if not s[1]]
     if failed:
         lines += ["", f"## Failure: {failed[0][0]}", "```", tail(failed[0][2]), "```"]
     else:
@@ -467,6 +478,20 @@ def cmd_job(job_id: str) -> None:
     if changed:
         print(f"[gate] BLOCKED: approved docs changed after they were locked: {changed}. Put them back with "
               f"'job.py restore {job_id}'.", file=sys.stderr)
+        sys.exit(2)
+    tests = changed_tests(root, job)
+    if tests:
+        print(f"[gate] BLOCKED: test files differ from the baseline: {tests}. Run 'job.py next {job_id}': "
+              "cf-arbiter reviews the change first.", file=sys.stderr)
+        sys.exit(2)
+    untraced = trace_problems(root, job)
+    if untraced:
+        print("[gate] BLOCKED: requirements and tests don't match:\n- " + "\n- ".join(untraced)
+              + f"\ncf-test-writer fixes {CONFIG['test_map']} or adds the missing test.", file=sys.stderr)
+        sys.exit(2)
+    no_entry = missing_entry(root, job)
+    if no_entry:
+        print(f"[gate] BLOCKED: {no_entry}. The agent that made the change adds it.", file=sys.stderr)
         sys.exit(2)
     if not is_existing(job) and any(s["type"] == "python" for s in services(job)):
         code, out = run([*uv_fuzz(), "--version"], root)  # downloads it once; offline is the environment's fault
@@ -574,7 +599,8 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
     # Which service(s) this builder owns: from its prompt, else every service of its type.
     typed = [s["name"] for s in services(job) if not svc_type or s["type"] == svc_type]
     named = service_from_transcript(data)
-    for name in [named] if named in typed else typed:
+    mine = [named] if named in typed else typed
+    for name in mine:
         build_md = docs_dir(root, job["id"]) / f"build-{name}.md"
         if build_md.exists() and build_md.read_text(encoding="utf-8").lstrip().startswith("STATUS: BLOCKED"):
             continue  # the builder is deliberately stopping to raise a dispute
@@ -584,6 +610,12 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
             print(f"[code-factory gate] '{step_name}' failed for job {job['id']}. Fix the implementation "
                   f"(never the tests) and finish again.\n{tail(out, 40)}", file=sys.stderr)
             sys.exit(2)
+    before = job.get("gated_services", {})  # a builder that changed nothing owes no entry for another's change
+    changed = any(before.get(s["name"]) != service_sha(root, job, s) for s in services(job) if s["name"] in mine)
+    no_entry = missing_entry(root, job) if changed else ""
+    if no_entry:
+        print(f"[code-factory gate] {no_entry}. Add it and finish again.", file=sys.stderr)
+        sys.exit(2)
     sys.exit(0)
 
 
@@ -595,19 +627,23 @@ def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -
     if rel.parts[:2] == (".claude", "worktrees") and len(rel.parts) > 3:  # same path in the main checkout
         path = root / Path(*rel.parts[3:])
     dd, cr = docs_dir(root, job["id"]), code_root(root, job)
+    if path in [root / str(CONFIG["test_map"]), root / "docs/DESIGN.md"]:
+        return "other agents keep it; describe the change in your build file"
     if dd in path.parents:
-        return None if path in [dd / f"build-{n}.md" for n in svcs] else "the approved docs are locked"
+        mine_too = [dd / ADJUSTMENTS, *[dd / f"build-{n}.md" for n in svcs]]
+        return None if path in mine_too else "the approved docs are locked"
     if root / str(CONFIG["state_dir"]).split("/")[0] in path.parents:
         return "the factory's state belongs to job.py"
     mine = owner(root, job, path)
     typ = next((s["type"] for s in services(job) if s["name"] == mine), None)
     locked = path in [root / t for t in job.get("tests_files", [])] or (
         not is_existing(job) and cr / "e2e" in path.parents)
-    if mine and typ:  # new test files would change the locked set too
+    if mine and typ:  # new test files would change the baseline too
         svc = next(s for s in services(job) if s["name"] == mine)
         locked = locked or is_test_file(path.relative_to(svc_dir(root, job, svc)), typ)
     if locked:
-        return "acceptance tests are locked; raise a DISPUTE in your build file instead"
+        return ("never edit the acceptance tests; propose a change with a DISPUTE in your build file "
+                "(cf-arbiter decides)")
     if mine in svcs:
         return None
     if mine:

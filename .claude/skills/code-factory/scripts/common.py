@@ -13,6 +13,7 @@ Folders per job:
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -98,7 +99,20 @@ def header_value(path: Path, key: str) -> str:
 
 
 def walk_files(base: Path) -> list[Path]:
-    """All files under base, skipping dependency/build/cache folders."""
+    """All files under base, skipping dependency/build/cache folders and temporary tests."""
+    return [p for p in _walk(base) if not is_tmp_test(p)]
+
+
+def tmp_tests(base: Path) -> list[Path]:
+    """The agents' temporary tests: git-ignored, not in the baseline, deleted when the job is done."""
+    return [p for p in _walk(base) if is_tmp_test(p)]
+
+
+def is_tmp_test(path: Path) -> bool:
+    return path.name.startswith(CONFIG["tmp_test_prefix"]) and path.suffix == ".py"
+
+
+def _walk(base: Path) -> list[Path]:
     out: list[Path] = []
     if not base.exists():
         return out
@@ -119,14 +133,10 @@ def code_files(root: Path, job: dict[str, Any]) -> list[Path]:
     return [p for p in files if dd not in p.resolve().parents and p.resolve() not in root_docs]
 
 
-BUILDER_TESTS = "builder"  # tests/builder/: the builder's own unit tests, not locked
-
-
 def is_test_file(path: Path, svc_type: str) -> bool:
-    """A locked acceptance test (path relative to its service folder)."""
+    """An acceptance test in the baseline (path relative to its service folder)."""
     if svc_type == "python":
-        parts = path.parts
-        return path.suffix == ".py" and "tests" in parts and BUILDER_TESTS not in parts[parts.index("tests"):-1]
+        return path.suffix == ".py" and "tests" in path.parts and not is_tmp_test(path)
     return bool(re.search(r"\.test\.tsx?$", path.name))
 
 
@@ -159,14 +169,130 @@ def manifest_sha(m: dict[str, str]) -> str:
 
 def tests_sha(root: Path, job: dict[str, Any]) -> str:
     m = manifest(root, [p for p in test_files(root, job) if p.exists()])
-    if is_existing(job):  # the gate commands are locked together with the tests
+    if is_existing(job):  # the gate commands are part of the tests baseline
         m[CHECKS_FILE] = sha256(docs_dir(root, job["id"]) / CHECKS_FILE)
     return manifest_sha(m)
+
+
+def tests_manifest(root: Path, job: dict[str, Any]) -> dict[str, str]:
+    """Each test file (and an existing repo's checks.json) by its path from the root, with its hash."""
+    files = [p for p in test_files(root, job) if p.exists()]
+    checks = docs_dir(root, job["id"]) / CHECKS_FILE
+    if is_existing(job) and checks.exists():
+        files.append(checks)
+    return manifest(root, files)
+
+
+def changed_tests(root: Path, job: dict[str, Any]) -> list[str]:
+    """Test files added, changed or removed since the baseline (paths from the root)."""
+    if not job.get("tests_sha") or tests_sha(root, job) == job["tests_sha"]:
+        return []
+    before: dict[str, str] = job.get("tests_manifest", {})
+    now = tests_manifest(root, job)
+    return sorted(k for k in set(now) | set(before) if now.get(k) != before.get(k))
+
+
+# ---------------------------------------------------------------- traceability
+
+ID_LINE = re.compile(r"^(?:\s*(?:[-*|#]+|\d+\.)\s*)?\**((N?FR|FM)-\d+)\b")
+
+
+def items(path: Path, kind: str) -> dict[str, str]:
+    """The text of each FR-n, NFR-n or FM-n a document defines, without the ones marked '(removed ...)'."""
+    out: dict[str, str] = {}
+    cur = ""
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        m = ID_LINE.match(line)
+        if m:
+            cur = m.group(1)
+        elif line.startswith("#"):
+            cur = ""
+        if cur:
+            out[cur] = out.get(cur, "") + line + "\n"
+    return {k: v for k, v in out.items() if k.startswith(kind + "-") and "(removed" not in v.splitlines()[0]}
+
+
+def python_tests(path: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
+
+
+def map_rows(root: Path, job_id: str) -> dict[str, list[str]]:
+    """docs/TEST_MAP.md, section '## <job>': requirement or failure mode -> the tests it names."""
+    path = root / str(CONFIG["test_map"])
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    m = re.search(rf"^## {re.escape(job_id)}[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    rows: dict[str, list[str]] = {}
+    for line in m.group(1).splitlines() if m else []:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and re.fullmatch(r"(N?FR|FM)-\d+", cells[0]):
+            names = re.findall(r"`([^`]+)`", cells[2]) or [n.strip() for n in cells[2].split(",")]
+            rows.setdefault(cells[0], []).extend(n for n in names if n)
+    return rows
+
+
+def trace_problems(root: Path, job: dict[str, Any]) -> list[str]:
+    """Requirements and failure modes with no test, and tests the map names that don't exist."""
+    dd = docs_dir(root, job["id"])
+    names: set[str] = set()
+    docs, ui = "", ""
+    for p in test_files(root, job):
+        if p.suffix == ".py":
+            for t in python_tests(p):
+                names.add(t.name)
+                docs += (ast.get_docstring(t) or "") + "\n"
+        else:
+            ui += p.read_text(encoding="utf-8")
+    rows = map_rows(root, job["id"])
+    if not rows:
+        return [f"{CONFIG['test_map']} has no '## {job['id']}' table (Requirement | Feature | Tests)"]
+    covered = {k for k, v in rows.items() if v} | set(re.findall(r"\b(?:FR|FM)-\d+\b", docs))
+    ids = [*items(dd / "requirements.md", "FR"), *items(dd / "design.md", "FM")]
+    out = [f"{i} has no test in {CONFIG['test_map']}" for i in ids if i not in covered]
+    for key, tests in rows.items():
+        for name in tests:
+            if re.sub(r"\[.*\]$", "", name.split("::")[-1]) not in names and name not in ui:
+                out.append(f"{CONFIG['test_map']} names '{name}' for {key}, but no such test exists")
+    return out
+
+
+# ---------------------------------------------------------------- adjustments log
+# docs/<job>/ADJUSTMENTS.md: why each change after the first implementation was needed.
+
+ADJUSTMENTS = "ADJUSTMENTS.md"
+ENTRY_LINES = ("Change", "Why needed", "Why not right the first time", "Found when")
+
+
+def adjustment_entries(root: Path, job: dict[str, Any]) -> list[str]:
+    p = docs_dir(root, job["id"]) / ADJUSTMENTS
+    return re.split(r"^(?=## )", p.read_text(encoding="utf-8"), flags=re.M)[1:] if p.exists() else []
+
+
+def missing_entry(root: Path, job: dict[str, Any]) -> str:
+    """Why the code or tests that changed since the last gate lack a complete entry ('' if they don't)."""
+    if "gate_entries" not in job:
+        return ""  # still the first implementation
+    if source_sha(root, job) == job.get("gated_sha", job.get("gate_source_sha")):  # the tests are source files too
+        return ""
+    log = f"{CONFIG['docs_dir']}/{job['id']}/{ADJUSTMENTS}"
+    new = adjustment_entries(root, job)[job["gate_entries"]:]
+    if not new:
+        return f"{log} has no entry for what changed since the last gate"
+    for e in new:
+        lacks = [k for k in ENTRY_LINES if not re.search(rf"^- {k}: *\S", e, re.M)]
+        if lacks:
+            return f"{log}, entry '{e.splitlines()[0]}' lacks {lacks}"
+    return ""
 
 
 def source_sha(root: Path, job: dict[str, Any]) -> str:
     """Hash of every source file of the job (dependency and cache folders excluded)."""
     return manifest_sha(manifest(root, code_files(root, job)))
+
+
+def service_sha(root: Path, job: dict[str, Any], svc: dict[str, str]) -> str:
+    """Hash of one service's own source files."""
+    return manifest_sha(manifest(root, [p for p in code_files(root, job) if owner(root, job, p) == svc["name"]]))
 
 
 def _lang(p: Path) -> str:
@@ -232,6 +358,7 @@ LOCKED_DOCS: dict[str, tuple[str, ...]] = {
     "approve-plan": ("brief.md", "requirements.md", "plan.md"),
     "spec": ("design.md", "workplan.md"),
     "tests": ("tests.md",),
+    "rescan": ("requirements.md", "design.md"),
 }
 
 

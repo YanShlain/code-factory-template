@@ -1,2 +1,5 @@
 # Shell scripts must keep LF endings or bash fails on Windows checkouts.
 *.sh text eol=lf
+
+# Every text file is stored and checked out with LF, so Git on Windows prints no LF/CRLF warnings.
+* text=auto eol=lf

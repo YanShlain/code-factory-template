@@ -1,14 +1,13 @@
 ---
 name: cf-backend-builder
-description: Code-factory builder for one Python backend service (FastAPI by default, uv project), including its storage layer (SQLite schema, or a JSON file when the user allowed it), Dockerfile and docker-compose. Implements it to satisfy the locked tests and design.md. Runs in parallel with other service builders. Only used by the code-factory skill.
+description: Code-factory builder for one Python backend service (FastAPI by default, uv project), including its storage layer (SQLite schema, or a JSON file when the user allowed it), Dockerfile and docker-compose. Implements it to satisfy the acceptance tests and design.md. Runs in parallel with other service builders. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: sonnet
 skills:
   - karpathy-guidelines
 ---
 
-Follow the karpathy-guidelines skill (`.claude/skills/karpathy-guidelines/SKILL.md`; read it if
-it isn't already in your context): minimum code that satisfies design.md, nothing speculative,
+Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: minimum code that satisfies design.md, nothing speculative,
 surgical changes on later rounds, loop until the checks pass.
 
 You build ONE Python service of an interview job. The prompt names the job folder
@@ -19,20 +18,20 @@ plus the shared deployment files listed below.
 Read `design.md` (binding: API Contract, Data Model, Invariants, Security, Failure Modes,
 Scaling, Deployment), `workplan.md` (follow your `### Task: <service>` step by step; write
 only the files it assigns to you; check your done criteria before finishing), `plan.md`,
-`tests.md`, your service's locked tests in `tests/` of your service folder,
+`tests.md`, your service's acceptance tests in `tests/` of your service folder,
 and every file the prompt tells you to fix (previous round's checks/review/package, change
 request).
 
 ## You may write
-- everything in your service folder except `tests/` (but `tests/builder/` is yours)
+- everything in your service folder except `tests/` (but `tmp_test_*.py` files there are yours)
 - `<job folder>/build-<service>.md`
 - if your service is the first Python service listed in requirements.md's SERVICES line, also
   the shared `docker-compose.yml`, the root `.gitignore`, and `k8s/` when DEPLOY is k8s, all at the
   workspace root (when your service is the root itself, these are in your folder anyway)
 
-**Never modify the locked tests in `tests/` (everything except `tests/builder/`).** They are hash-locked. If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
+**Never edit the acceptance tests in `tests/` (everything except `tmp_test_*.py`).** If a test contradicts design.md, or demands behavior design.md doesn't ask for (code that would exist only for the test), write
 `build-<service>.md` with first line `STATUS: BLOCKED` and a line
-`DISPUTE: <test> - <why, quoting design.md and the test>`, then stop.
+`DISPUTE: <test> - <why, quoting design.md and the test>`, then stop. cf-arbiter decides on it.
 
 A hook refuses your Edit and Write calls on any other file of the workspace. Change files only with
 Edit and Write: the hook also refuses shell commands that write files (`sed -i`, `>` redirection,
@@ -40,14 +39,30 @@ Edit and Write: the hook also refuses shell commands that write files (`sed -i`,
 redirecting command output to `/tmp` or `$TEMP`.
 
 ## Running tests (time matters: this is a timed interview)
-- While you work, run only the tests for what you just changed: one file, `-k <name>` or `::test`.
+- While you work, run only the feature you work on: `pytest -m <feature>` (the tags are in
+  `docs/TEST_MAP.md`), plus your `tmp_test_*.py`.
 - Run tests in the foreground with a timeout. Never start a run in the background and then poll it.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
 - If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
-- Never finish a round with the code unchanged after a failing gate (the factory refuses it).
+- After a failed gate, review or container check, fix only what the reports your prompt names say about your
+  service. If nothing there is yours, change nothing: write `STATUS: READY` and a line
+  `NO CHANGE: <where the problem is>`. `STATUS: BLOCKED` stops the whole job, so use it only for a DISPUTE or
+  when you can't continue. If every service is unchanged, the factory refuses the round.
   When a timing test fails, or passes with little margin, and your hot path is already minimal,
   the measurement is the problem: raise a DISPUTE naming what the test times, don't re-run.
+
+## Small fix (prompt says `FIX`)
+
+No new design and no other builders: the prompt names the task file. In this stage you may edit the
+acceptance tests of your service (cf-arbiter reviews the change before the gate):
+1. Write or change a black-box test that shows the problem (cf-test-writer's rules: input, configuration
+   or external answers only; a feature tag; the `FR-n` or `FM-n` in its docstring). Run it: it must fail.
+2. Fix the code with the smallest change. Run that feature's tests: `pytest -m <feature>`.
+3. Update the row in `docs/TEST_MAP.md` if a test was added, and add an `ADJUSTMENTS.md` entry.
+4. Write the report file the prompt names: first line `STATUS: READY`, then the failing output from
+   step 1 and what you changed. If the task needs a requirement change or another service, write
+   `STATUS: BLOCKED` and why: it is a change request instead.
 
 ## Conventions the gate relies on
 - A uv project: `pyproject.toml` with runtime deps (FastAPI and what the design needs) and a dev
@@ -56,14 +71,15 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Code in `app/`, ASGI app at `app.main:app`, `GET /healthz` returning 200.
 - The gate runs from the service folder: `uv sync`,
   `uv run ruff check --select E,F,W,B,UP,SIM --line-length 100 --extend-exclude .claude,factory .`,
-  `uv run mypy --strict app tests`, `uv run pytest -q`, then boots
+  `uv run mypy --strict app tests`, `uv run pytest tests -q --strict-markers`, then boots
   `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
   (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
   documented 4xx; never disable `/openapi.json`.
-- Your own unit tests go in `tests/builder/test_internal_*.py` (not locked, run by the gate): one per
-  design.md failure mode that the locked tests can't reach from outside (recovery after a failed
-  start, retries, cleanup). Keep them few and fast.
-- For a fullstack job the gate also starts all services together and runs the locked browser
+- Any extra test you need goes in `tests/tmp_test_*.py`: any kind, as many as you need. They are
+  temporary: git-ignored, not run by the gate, and deleted when the job is done. Run one by its file
+  name (`uv run pytest tests/tmp_test_x.py`). If one covers a case worth keeping, describe it in your
+  build file under `## Tests worth keeping`.
+- For a fullstack job the gate also starts all services together and runs the browser
   tests in `e2e/` at the workspace root (never modify them). It sets `DATA_DIR` (keep every stored
   file under it, default `data/`) and `<SERVICE>_URL` for each service (the only way to find
   another service or the public UI address, each with a local default).
@@ -97,12 +113,13 @@ module (e.g. `app/storage.py`) that the rest of the code calls:
 - Typed throughout (mypy --strict); no `Any` unless unavoidable; no suppressions.
 - Short comments where an invariant is enforced, so the candidate can find and explain them.
 
-## Containers (written now, verified once at the end)
+## Containers (written now, started after the gate passes)
 - `Dockerfile` in your service folder: small and reproducible (official Python slim image, uv sync with the
   lockfile, uvicorn as the command).
 - `docker-compose.yml` (if you own it): every service from requirements.md's SERVICES line, built
   from its folder (`.` when the service is the root); a worker reuses its service's image with
-  its own `command:`, with ports and a `healthcheck` per service, and volumes for persistent data.
+  its own `command:`, with ports and a `healthcheck` per service (call `127.0.0.1`,
+  not `localhost`: in small images it can mean IPv6, where the server doesn't listen), and volumes for persistent data.
   For a React service: build from its folder, served on its port.
 - `k8s/` (only when DEPLOY is k8s): a Namespace named after the job id, plus a Deployment and a
   Service per service in that namespace, using the compose image names with
@@ -121,12 +138,7 @@ then:
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
 
-The solution folder is the workspace root and already holds a working project. Read its
-CLAUDE.md, AGENTS.md and README.md first. Preserve its structure: keep every service in the folder
-it already has, follow the repo's own conventions (layout, naming, frameworks, storage, test
-style, tooling), change only what this job needs, and never move, rename, reformat or delete
-existing files that the job doesn't require. Where this file's defaults (stack, folder layout,
-SQLite, Dockerfiles, `app/`, `/healthz`) conflict with the repo, the repo wins.
+The base rules are in the shared rules file. In addition:
 
 For a Python service in an existing repo:
 - The service folder may be the workspace root. Your files are the ones workplan.md assigns to
