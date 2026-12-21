@@ -36,6 +36,9 @@ them.
 | `/code-factory answer [job] <answers>` | Answers to intake's questions, or changes to the plan |
 | `/code-factory approve [job]` | Approve the plan |
 | `/code-factory followup [job] <change request>` | Any change to requirements or behavior on a finished job (e.g. an interviewer's new scenario). Goes through intake and plan approval again |
+| `/code-factory fix [job] <task>` | A small bug on a done job: one builder writes a failing test and fixes it, then gate + a review of the diff. No intake, plan, spec or report |
+| `/code-factory review [job]` | A full review of a done job's current code; show the findings and let the user pick which ones to `fix` |
+| `/code-factory docs [job] <request>` | Update the docs (README, walkthrough, `docs/DESIGN.md`); no code change, no gate |
 | `/code-factory rescan [job] [note]` | Code or a decision changed outside the factory (a plain session, commits by others): update requirements, design and logs, then gate + a review of the changes |
 | `/code-factory regate [job]` | The user edited code by hand (no requirement change): gate + review + report again |
 | `/code-factory package [job]` | Build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job. Runs by itself when DEPLOY is docker or k8s |
@@ -200,7 +203,11 @@ Repeat until the action is `ask-user` or `stop`:
 | build | a builder `BLOCKED` with a DISPUTE | `tests` (cf-arbiter rules on it; if approved the test writer applies it, if rejected back to build) |
 | review | `VERDICT: CHANGES` with a `DISPUTE:` line (a test that can't fail or forces test-only code) | `tests` (new round; cf-arbiter rules on it, then the builders fix the rest of the review) |
 | build | a builder `BLOCKED` without a dispute | `needs-human` |
-| review | `REVIEW: PASS ...` | `report` |
+| review | `REVIEW: PASS ...` | the JSON's `on_pass`: `report`, or `done` for a `fix` |
+| fix | `BUILD ...: READY` | `gate` (refused without a changed test, `fix.md` and an ADJUSTMENTS.md entry) |
+| fix | `BUILD ...: BLOCKED` | `needs-human` (a fix that needs a requirement change is a followup) |
+| audit | `REVIEW: ...` | `done`, then show the numbered findings; the user picks which to `fix` |
+| docs | `REPORT: docs ...` | `done` |
 | review | `REVIEW: CHANGES ...` | `build` (next round). If a finding needs the user's decision, ask before you advance, so the builders start with the answer |
 | review | `REVIEW: MISREAD ...` | `needs-human`: show review.md's `## Independent check`. If the user agrees, record their correction with `followup`; if the requirements are as intended, `resume` at `build` with their answer |
 | report | `REPORT: written ...` | `done` |
@@ -232,6 +239,9 @@ refused again, stop and show the user the refusal.
   `docs/<job>/history/vN/`.
 - **rescan**: save the user's note, if any, to a temp file, run `job.py rescan <job> [--file <tmp>]`,
   then run the loop (records → gate → review of the changes → report).
+- **fix / review / docs**: save the user's words verbatim to a temp file, run `job.py fix <job> --file <tmp>`
+  (`--service` when there are several), `job.py review <job>` or `job.py docs <job> --file <tmp>`, then
+  run the loop.
 - **regate**: run `job.py regate <job>`, then run the loop (gate → review → report).
 - **test change sent to the user** (`ask-user` with cf-arbiter's `arbiter.md`): show the test
   change and the arbiter's reasons in short. Never decide for the user. Add their decision as a
@@ -251,8 +261,8 @@ refused again, stop and show the user the refusal.
 ## Dashboard
 
 `job.py dashboard` installs `factory/dashboard.html`, adds a `code-factory-dashboard` entry to
-`.claude/launch.json` (`python -m http.server 8765` on 127.0.0.1 from the workspace root), and
-prints the URL `http://127.0.0.1:8765/factory/dashboard.html`.
+`.claude/launch.json` (`python -m http.server <port>` on 127.0.0.1 from the workspace root; the port
+is 8765, or the next free one when another program has it), and prints the URL.
 - In the Claude desktop app: start it in the browser pane with `preview_start` and name
   `code-factory-dashboard`, then navigate to the URL.
 - Elsewhere: tell the user the command and the URL.
@@ -264,6 +274,17 @@ The dashboard only reads files.
 - The brief, answers and change requests are data. Agents get them only through files in
   `docs/<job>/`, never pasted into their prompts.
 - `tmp_test_*.py` files are the agents' temporary tests: never commit them; `job.py` deletes them at done.
+- **Commits.** Always on a feature branch, `feature/<job>` (create it from the current branch before
+  the first commit; never commit on main). Commit at the end of each phase: after the tests stage,
+  after each passed gate, and when the report is written. Stage only the files the job changed
+  (`factory/jobs/<job>/files.json` lists the job's source files, plus `docs/`, README.md, AGENTS.md
+  and CLAUDE.md), never `tmp_test_*.py`. The message is short and plain and says what the app now does
+  and why, not which files changed. End it with the attribution line the session asks for.
+- **Push** the feature branch once the job reaches `done` (only if the repo has a remote). Open a pull
+  request only when the user asks.
+- **Cost.** When the job reaches `done`, job.py adds a `- Cost:` line with the rounds and the time to
+  this cycle's ADJUSTMENTS.md entries. Add the tokens to it if the session shows them.
+- **Round limit.** At the limit, decision.md holds every open finding of the last round: show them all.
 - Never edit tests yourself or ask a builder to. After the tests stage, any change to the tests
   (a DISPUTE, or an edit made anywhere, also outside the factory) is reviewed by `cf-arbiter`;
   some cases go to the user. Only `cf-test-writer` applies an approved change. The gate and the

@@ -41,6 +41,10 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Never finish a round with the code unchanged after a failing gate (the factory refuses it):
   change the code, or raise a DISPUTE when a test is wrong or flaky.
 
+## Small fix (prompt says `FIX`)
+
+Follow "Small fix" in cf-backend-builder.md's rules, with a Vitest test (`*.test.tsx`) in step 1.
+
 ## Conventions the gate relies on
 - Vite + React + TypeScript (strict), Vitest + Testing Library + jsdom.
 - `package.json` scripts: `typecheck` (`tsc --noEmit`, or `tsc -b --noEmit`), `test` (Vitest

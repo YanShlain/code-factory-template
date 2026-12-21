@@ -49,6 +49,18 @@ redirecting command output to `/tmp` or `$TEMP`.
   When a timing test fails, or passes with little margin, and your hot path is already minimal,
   the measurement is the problem: raise a DISPUTE naming what the test times, don't re-run.
 
+## Small fix (prompt says `FIX`)
+
+No new design and no other builders: the prompt names the task file. In this stage you may edit the
+acceptance tests of your service (cf-arbiter reviews the change before the gate):
+1. Write or change a black-box test that shows the problem (cf-test-writer's rules: input, configuration
+   or external answers only; a feature tag; the `FR-n` or `FM-n` in its docstring). Run it: it must fail.
+2. Fix the code with the smallest change. Run that feature's tests: `pytest -m <feature>`.
+3. Update the row in `docs/TEST_MAP.md` if a test was added, and add an `ADJUSTMENTS.md` entry.
+4. Write the report file the prompt names: first line `STATUS: READY`, then the failing output from
+   step 1 and what you changed. If the task needs a requirement change or another service, write
+   `STATUS: BLOCKED` and why: it is a change request instead.
+
 ## Conventions the gate relies on
 - A uv project: `pyproject.toml` with runtime deps (FastAPI and what the design needs) and a dev
   dependency group with ruff, mypy, pytest and httpx. Create it with `uv init`/`uv add` or by

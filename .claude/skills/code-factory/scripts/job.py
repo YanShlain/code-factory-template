@@ -15,7 +15,10 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
   job.py approve <job>                 approve-plan -> spec (only after the user approved)
   job.py answer <job> --file F         needs-info/approve-plan -> intake, with the user's reply
   job.py followup <job> --file F       change request on a finished job -> intake (new version)
-  job.py rescan <job> [--file F]       update the records after work done outside the factory, then gate + review
+  job.py rescan <job> [--file F]       bring the records up to date after outside work, then gate + review
+  job.py fix <job> --file F [--service S]  small fix on a done job: test first, gate, review of the diff
+  job.py review <job>                  full review of a done job's current code; the user picks what to fix
+  job.py docs <job> --file F           documentation request on a done job; no code change, no gate
   job.py regate <job>                  after the user's own code edits: gate + review again
   job.py package <job>                 check the containers of a done job (runs by itself when DEPLOY is docker|k8s)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
@@ -35,12 +38,15 @@ import argparse
 import ast
 import datetime as dt
 import difflib
+import http.client
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -97,11 +103,14 @@ TRANSITIONS: dict[str, set[str]] = {
     "tests": {"build"},
     "build": {"gate", "tests", "needs-human"},
     "gate": {"review", "build", "needs-human"},
-    "review": {"report", "build", "tests", "needs-human"},
+    "review": {"report", "done", "build", "tests", "needs-human"},  # done: only a 'fix', which has no report
     "report": {"done"},
     "done": set(),  # left only by the followup, regate and package commands
     "package": {"done", "build"},  # optional, started on a done job by 'job.py package'
-    "rescan": {"gate"},  # started on a done job by 'job.py rescan'
+    "rescan": {"gate"},  # rescan, fix, audit and docs are started on a done job by their commands
+    "fix": {"gate", "needs-human"},
+    "audit": {"done"},
+    "docs": {"done"},
     "needs-human": {"build", "tests", "spec", "rejected"},
     "rejected": set(),
 }
@@ -113,11 +122,16 @@ AGENT_FOR_STAGE = {
     "tests": ("cf-test-writer", "tests"),
     "review": ("cf-reviewer", "review"),
     "report": ("cf-explainer", "report"),
+    "audit": ("cf-reviewer", "review"),
+    "docs": ("cf-explainer", "report"),
 }
 
-LIVE_STAGES = {"intake", "spec", "rescan", "tests", "build", "gate", "review", "package", "report"}
+LIVE_STAGES = {"intake", "spec", "rescan", "fix", "audit", "docs", "tests", "build", "gate", "review", "package",
+               "report"}
 # After the tests stage, a change to the test files waits for cf-arbiter (and maybe the user).
-REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package"}
+REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package", "audit", "docs"}
+# Tests may change here, and cf-arbiter reviews them when the stage ends; a commit still has to wait.
+OPEN_STAGES = {"rescan", "fix"}
 ARBITER = "arbiter.md"
 HOOK_MARK = "# code-factory pre-commit"
 MAX_DISPUTES = 2
@@ -165,15 +179,21 @@ def model_for(job: dict[str, Any], key: str) -> str:
     model = CONFIG["models"][key]
     if isinstance(model, dict):
         if key in ("spec", "tests", "review") and (
-                job.get("size") == "small" or job["stage"] == "rescan" or (key == "review" and is_recheck(job))):
+                job.get("size") == "small" or job["stage"] == "rescan" or (
+                    key == "review" and is_recheck(job))):
             return str(model["easy"])
         return str(model.get(job.get("difficulty") or "medium", "sonnet"))
     return str(model)
 
 
+def build_stage(job: dict[str, Any]) -> str:
+    """Where the code gets fixed: a 'fix' goes back to its own builder, not to all of them."""
+    return "fix" if job.get("fix") else "build"
+
+
 def is_recheck(job: dict[str, Any]) -> bool:
     """This version was reviewed before, so the next review needs to read only what changed since."""
-    return bool(job["round"] > 1 and job.get("reviewed_version") == job["version"])
+    return bool(job["round"] > 1 and job["stage"] != "audit" and job.get("reviewed_version") == job["version"])
 
 
 def take_snapshot(root: Path, job: dict[str, Any]) -> None:
@@ -227,11 +247,16 @@ def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str =
     if job["round"] - job.get("round_base", 0) > CONFIG["max_rounds"]:  # counted since the last resume
         job["stage"] = "needs-human"
         log(job, frm, "needs-human", f"round limit {CONFIG['max_rounds']} reached: {reason}")
+        last = round_dir(root, job, job["round"] - 1)
+        found = [f"\n# Open findings: rounds/{last.name}/{p.name}\n\n{p.read_text(encoding='utf-8')}"
+                 for p in (last / "checks.md", last / "review.md", last / "package.md")
+                 if p.exists() and not first_line(p).endswith("PASS")]
         (docs_dir(root, job["id"]) / "decision.md").write_text(
-            f"NEEDS-HUMAN\n\nRound limit ({CONFIG['max_rounds']}) reached. Last reason: {reason}\n",
+            f"NEEDS-HUMAN\n\nRound limit ({CONFIG['max_rounds']}) reached. Last reason: {reason}\n" + "".join(found),
             encoding="utf-8",
         )
     else:
+        to = build_stage(job) if to == "build" else to
         job["stage"] = to
         log(job, frm, to, reason)
 
@@ -626,6 +651,34 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
     elif frm == "tests":
         check_tests_and_lock(root, job)
 
+    elif frm == "fix":
+        report = round_dir(root, job) / "fix.md"
+        status = first_line(report)
+        if to == "needs-human":
+            if status != "STATUS: BLOCKED":
+                raise Refused(f"needs-human from fix requires 'STATUS: BLOCKED' in {report}")
+            (dd / "decision.md").write_text(f"NEEDS-HUMAN\n\n{report.read_text(encoding='utf-8')}", encoding="utf-8")
+        else:
+            if status != "STATUS: READY":
+                raise Refused(f"{report} must start with 'STATUS: READY' (it says '{status or 'missing'}')")
+            if job["round"] == job["cycle_round"] + 1 and not changed_tests(root, job):
+                raise Refused("a fix starts with a failing test: no test file changed since the baseline")
+            if f"{source_sha(root, job)}:{job.get('tests_sha')}" == job.get("failed_gate"):
+                raise Refused("the code and tests are exactly what failed the last gate: change the code")
+            no_entry = missing_entry(root, job)
+            if no_entry:
+                raise Refused(no_entry)
+
+    elif frm == "audit":
+        review = round_dir(root, job) / "review.md"
+        miss = missing_headings(review, ["VERDICT: ", *CONFIG["review_headings"]])
+        if miss:
+            raise Refused(f"review.md is missing or lacks {miss}")
+
+    elif frm == "docs":
+        if source_sha(root, job) != job.get("docs_source"):
+            raise Refused("a docs request changed the code or the tests; put them back, or use 'job.py fix'")
+
     elif frm == "rescan":
         no_entry = missing_entry(root, job)
         if no_entry:
@@ -674,7 +727,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
     elif frm == "review":
         review = round_dir(root, job) / "review.md"
         verdict = first_line(review)
-        if to == "report":
+        if to == "done" and not job.get("fix"):
+            raise Refused("a passed review goes to 'report'; only a 'fix' is done without it")
+        if to in ("report", "done"):
             if verdict != "VERDICT: PASS":
                 raise Refused(f"review.md says '{verdict or 'missing'}'")
             miss = missing_headings(review, CONFIG["review_headings"])
@@ -750,6 +805,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         lock_docs(root, job, frm)
     if to == "report":
         job["report_started"] = dt.datetime.now().timestamp() - 1  # 1 s slack for coarse file times
+    to = build_stage(job) if to == "build" else to
+    if to == "done":
+        job.pop("fix", None)
     log(job, frm, to)
     job["stage"] = to
 
@@ -901,6 +959,8 @@ def check_checks_json(path: Path, job: dict[str, Any]) -> None:
 
 def check_agent_docs(root: Path, job: dict[str, Any], must_mention: str = "") -> None:
     claude_md = root / "CLAUDE.md"
+    if must_mention and claude_md.exists() and "/code-factory fix" not in claude_md.read_text(encoding="utf-8"):
+        raise Refused("CLAUDE.md must say that code and test changes go through '/code-factory fix' or 'followup'")
     if is_existing(job):
         # Keep the repo's own agent docs as they are: CLAUDE.md must exist (and point to this job's
         # docs once the job is finished); AGENTS.md is optional and its structure is left alone.
@@ -1070,29 +1130,46 @@ def install_dashboard(root: Path) -> Path:
     return dst
 
 
+def dashboard_port(root: Path, first: int) -> int:
+    """The first port from `first` that is free, or already serves this workspace's dashboard."""
+    marker = root / "factory" / "dashboard-root.txt"
+    marker.write_text(str(root), encoding="utf-8")
+    for port in range(first, first + 100):
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/factory/{marker.name}", timeout=1) as r:
+                if r.read().decode("utf-8", "replace") == str(root):
+                    return port
+        except (OSError, http.client.HTTPException):
+            continue
+    raise Refused(f"no free port from {first} to {first + 99}")
+
+
 def cmd_dashboard(args: argparse.Namespace) -> None:
     """Install the dashboard and a .claude/launch.json entry for the app's browser pane."""
     root = root_dir(args)
     install_dashboard(root)
     launch = root / ".claude" / "launch.json"
-    entry = {
-        "name": "code-factory-dashboard",
-        "runtimeExecutable": "python",
-        "runtimeArgs": ["-m", "http.server", str(DASHBOARD_PORT), "--bind", "127.0.0.1"],
-        "port": DASHBOARD_PORT,
-    }
     data: dict[str, Any] = {"version": "0.0.1", "configurations": []}
     if launch.exists():
         data = json.loads(launch.read_text(encoding="utf-8"))
     configs = data.setdefault("configurations", [])
-    if not any(c.get("name") == entry["name"] for c in configs):
-        configs.append(entry)
+    name = "code-factory-dashboard"
+    old = next((c for c in configs if c.get("name") == name), None)
+    port = dashboard_port(root, int(old["port"]) if old else DASHBOARD_PORT)
+    if not old or old["port"] != port:
+        data["configurations"] = [c for c in configs if c is not old] + [{
+            "name": name, "runtimeExecutable": "python", "port": port,
+            "runtimeArgs": ["-m", "http.server", str(port), "--bind", "127.0.0.1"]}]
         launch.parent.mkdir(parents=True, exist_ok=True)
         launch.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({
-        "launch_config": entry["name"],
-        "serve": f"python -m http.server {DASHBOARD_PORT} --bind 127.0.0.1   (from {root})",
-        "url": f"http://127.0.0.1:{DASHBOARD_PORT}/factory/dashboard.html",
+        "launch_config": name,
+        "serve": f"python -m http.server {port} --bind 127.0.0.1   (from {root})",
+        "url": f"http://127.0.0.1:{port}/factory/dashboard.html",
     }, indent=2))
 
 
@@ -1171,7 +1248,7 @@ def cmd_next(args: argparse.Namespace) -> None:
         ctx.append(f"Domain checklists (input variants and paths per kind of app): {SCRIPTS.parent / 'checklists'}.")
     if job.get("change_request") and stage in ("intake", "spec", "tests", "build", "review", "report"):
         ctx.append(f"This version implements the change request in {job['change_request']}.")
-    if stage == "build" and job["round"] > 1:
+    if stage in ("build", "fix") and job["round"] > 1:
         prev = round_dir(root, job, job["round"] - 1)
         for f in ("checks.md", "review.md", "package.md"):
             if (prev / f).exists():
@@ -1182,6 +1259,14 @@ def cmd_next(args: argparse.Namespace) -> None:
                    + (f"Changes since the last review: {diff}. " if diff else "No copy of the reviewed code or no "
                       "change in it: use git log and the note. ")
                    + (f"The user's note: {job['rescan_note']}." if job.get("rescan_note") else ""))
+    if stage == "fix":
+        ctx.append(f"FIX: do the small fix described in {job['fix']['task']}. Follow 'Small fix' in your rules. Report "
+                   f"to {round_dir(root, job) / 'fix.md'} (first line 'STATUS: READY' or 'STATUS: BLOCKED').")
+    if stage == "audit":
+        ctx.append("FULL REVIEW on the user's request: read all the current code, whatever earlier reviews said. "
+                   "The user picks which findings to fix, so list every one, most important first.")
+    if stage == "docs":
+        ctx.append(f"DOCS REQUEST: do only what {job['docs_request']} asks. Don't change code or tests.")
     if stage == "review" and is_recheck(job):
         diff = write_diff(root, job)
         last = next((r for n in range(job["round"] - 1, 0, -1)
@@ -1190,7 +1275,7 @@ def cmd_next(args: argparse.Namespace) -> None:
                    + (f"the changes since then ({diff}), " if diff else "")
                    + (f"the open findings in {last}, " if last else "")
                    + f"and {round_dir(root, job) / 'checks.md'}. Don't read the whole repo again.")
-    if stage == "build" and "gate_entries" in job:
+    if stage in ("build", "fix") and "gate_entries" in job:
         ctx.append(f"Add an entry for your change to {dd / ADJUSTMENTS} (the format is in the shared rules).")
     arb = round_dir(root, job) / ARBITER
     if stage == "tests" and job.get("dispute_decision") == "approved":
@@ -1210,9 +1295,17 @@ def cmd_next(args: argparse.Namespace) -> None:
                            "prompt": f"{prompt} Service: {s['name']} ({s['type']}). "
                                      f"Service folder: {svc_dir(root, job, s)}."})
         out.update({"action": "spawn-parallel", "agents": spawns})
+    elif stage == "fix":
+        s = next(s for s in services(job) if s["name"] == job["fix"]["service"])
+        st = CONFIG["service_types"][s["type"]]
+        out.update({"action": "spawn", "subagent_type": st["agent"], "model": model_for(job, st["model_key"]),
+                    "prompt": f"{prompt} Service: {s['name']} ({s['type']}). "
+                              f"Service folder: {svc_dir(root, job, s)}."})
     elif stage in AGENT_FOR_STAGE:
         agent, key = AGENT_FOR_STAGE[stage]
         out.update({"action": "spawn", "subagent_type": agent, "model": model_for(job, key), "prompt": prompt})
+        if stage == "review":
+            out["on_pass"] = "done" if job.get("fix") else "report"
     elif stage == "gate":
         out.update({"action": "gate", "command": f'python "{SCRIPTS / "checks.py"}" {job["id"]}'})
     elif stage == "package":
@@ -1234,7 +1327,7 @@ def cmd_next(args: argparse.Namespace) -> None:
 def cmd_advance(args: argparse.Namespace) -> None:
     root = root_dir(args)
     job = load(root, args.job)
-    reviewed = job["stage"] == "review"
+    reviewed = job["stage"] in ("review", "audit")
     check_and_move(root, job, args.stage)
     if reviewed:
         take_snapshot(root, job)
@@ -1322,6 +1415,7 @@ def cmd_followup(args: argparse.Namespace) -> None:
         if (dd / name).exists():
             os.replace(dd / name, archive / name)
     frm = job["stage"]
+    job.pop("fix", None)
     job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0,
                 "cycle_at": now(), "size": None,
                 "change_request": str(dst), "stage": "intake"})
@@ -1334,9 +1428,7 @@ def cmd_followup(args: argparse.Namespace) -> None:
 def cmd_rescan(args: argparse.Namespace) -> None:
     """Code or decisions changed outside the factory: bring the records up to date, then gate and review."""
     root = root_dir(args)
-    job = load(root, args.job)
-    if job["stage"] != "done":
-        raise Refused(f"rescan works on a done job; this one is at '{job['stage']}'")
+    job = done_job(root, args.job, "rescan")
     if not args.file and source_sha(root, job) == job.get("gate_source_sha"):
         raise Refused("nothing changed since the last gate; pass --file with a note to record a decision")
     note = copy_note(root, job, "feedback", args.file) if args.file else None
@@ -1346,6 +1438,54 @@ def cmd_rescan(args: argparse.Namespace) -> None:
     log(job, "done", "rescan", "records follow the work done outside the factory")
     save(root, job)
     print(f"{job['id']}: round {job['round']} at stage 'rescan'")
+
+
+def done_job(root: Path, job_id: str, command: str) -> dict[str, Any]:
+    job = load(root, job_id)
+    if job["stage"] != "done":
+        raise Refused(f"{command} works on a done job; this one is at '{job['stage']}'")
+    return job
+
+
+def cmd_fix(args: argparse.Namespace) -> None:
+    """A small fix: one builder writes a failing test and fixes the code; no intake, plan, spec or report."""
+    root = root_dir(args)
+    job = done_job(root, args.job, "fix")
+    names = [s["name"] for s in services(job)]
+    name = args.service or (names[0] if len(names) == 1 else "")
+    if name not in names:
+        raise Refused(f"say which service to fix: --service {'|'.join(names)}")
+    unchanged_since_gate(root, job)
+    note = copy_note(root, job, "feedback", args.file)
+    start_cycle(job)
+    job["fix"] = {"task": str(note), "service": name}
+    job["stage"] = "fix"
+    log(job, "done", "fix", f"small fix in {note.name}")
+    save(root, job)
+    print(f"{job['id']}: round {job['round']} at stage 'fix' ({name})")
+
+
+def cmd_review(args: argparse.Namespace) -> None:
+    """A full review of the current code; the user then picks what to fix."""
+    root = root_dir(args)
+    job = done_job(root, args.job, "review")
+    start_cycle(job)
+    job["stage"] = "audit"
+    log(job, "done", "audit", "full review on request")
+    save(root, job)
+    print(f"{job['id']}: round {job['round']} at stage 'audit'")
+
+
+def cmd_docs(args: argparse.Namespace) -> None:
+    """A documentation request: the explainer does it; code and tests must stay as they are."""
+    root = root_dir(args)
+    job = done_job(root, args.job, "docs")
+    note = copy_note(root, job, "feedback", args.file)
+    job["docs_request"], job["docs_source"] = str(note), source_sha(root, job)
+    job["stage"] = "docs"
+    log(job, "done", "docs", f"docs request in {note.name}")
+    save(root, job)
+    print(f"{job['id']}: at stage 'docs'")
 
 
 def cmd_regate(args: argparse.Namespace) -> None:
@@ -1387,8 +1527,8 @@ def cmd_resume(args: argparse.Namespace) -> None:
     job["round_base"] = job["round"] - 1
     job.pop("failed_gate", None)  # the user decided what happens next
     job["disputes"] = 0
-    log(job, "needs-human", args.stage, f"human note {dst.name}")
-    job["stage"] = args.stage
+    job["stage"] = build_stage(job) if args.stage == "build" else args.stage
+    log(job, "needs-human", job["stage"], f"human note {dst.name}")
     save(root, job)
     print(f"{job['id']}: resumed at {args.stage}; note in {dst}")
 
@@ -1431,8 +1571,8 @@ def cmd_reject_tests(args: argparse.Namespace) -> None:
         print(f"{job['id']}: test change rejected by {who}; put back {put_back}")
     else:
         job.pop("open_dispute", None)
-        log(job, "tests", "build", f"test dispute rejected by {who}; the builders fix the code")
-        job["stage"] = "build"
+        job["stage"] = build_stage(job)
+        log(job, "tests", job["stage"], f"test dispute rejected by {who}; the builders fix the code")
         print(f"{job['id']}: test dispute rejected by {who}; back to build")
     save(root, job)
 
@@ -1442,7 +1582,7 @@ def cmd_precommit(args: argparse.Namespace) -> None:
     root = root_dir(args)
     code, out = run_quiet(["git", "diff", "--cached", "--name-only"], root)
     staged = set(out.split()) if code == 0 else set()
-    bad = sorted({rel for j in all_jobs(root) if j["stage"] in REVIEWED_STAGES
+    bad = sorted({rel for j in all_jobs(root) if j["stage"] in REVIEWED_STAGES | OPEN_STAGES
                   for rel in changed_tests(root, j)} & staged)
     if bad:
         raise Refused(f"these test files differ from the reviewed baseline: {bad}. Run 'job.py next <job>' so "
@@ -1516,6 +1656,9 @@ def main() -> None:
     add("answer", cmd_answer, "job", file={"required": True})
     add("followup", cmd_followup, "job", file={"required": True})
     add("rescan", cmd_rescan, "job", file={})
+    add("fix", cmd_fix, "job", file={"required": True}, service={})
+    add("review", cmd_review, "job")
+    add("docs", cmd_docs, "job", file={"required": True})
     add("regate", cmd_regate, "job")
     add("package", cmd_package, "job")
     add("resume", cmd_resume, "job", "stage", file={"required": True})

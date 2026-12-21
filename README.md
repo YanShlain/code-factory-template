@@ -53,6 +53,12 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 | Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are rewritten every cycle | `walkthrough.md` |
 | Containers | Docker Compose (and Kubernetes if asked) start once; required when the requirements ask for containers | `rounds/N/package.md` |
 
+Small jobs on a finished app need no intake or plan: `/code-factory fix <task>` (one builder writes a
+failing test and fixes it), `/code-factory review` (a fresh full review; you pick what to fix) and
+`/code-factory docs <request>`. Every change after the first implementation is logged in
+`docs/<job>/ADJUSTMENTS.md`: what changed, why it was needed, why it was not right the first time, and
+what it cost. The gate refuses a change without an entry.
+
 A change request (`/code-factory followup`) goes through intake and plan approval again. Documents are
 edited in place, a small change uses cheaper models, and a repeated review reads only what changed. Your
 own code edits are re-checked with `/code-factory regate`. After work in a plain session,
@@ -66,6 +72,7 @@ same repo; `CLAUDE.md` still applies.
 | Path | Purpose |
 |---|---|
 | `.claude/skills/code-factory/` | The orchestrator (`SKILL.md`), the state machine and gate scripts, the dashboard, and `checklists/` (input variants and paths per kind of app: CRUD API, proxy, worker, CLI, UI) |
+| `.claude/skills/code-factory/agent-rules.md` | Rules every agent reads first (shared, so each agent file stays short) |
 | `.claude/agents/cf-*.md` | Intake, spec writer, test writer, backend and frontend builders, reviewer, arbiter (test changes), explainer |
 | `.claude/settings.json` | Builder hooks: the write guard and the gate check before a builder finishes |
 | `.claude/skills/karpathy-guidelines/` | Coding guidelines every agent follows |

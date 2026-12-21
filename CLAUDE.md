@@ -8,4 +8,7 @@
   the code, and show the result of running it.
 - The user is in an interview, often sharing the screen: keep answers short and plain, and say
   what you are about to do before long-running steps.
-- Never commit secrets. Don't push or open pull requests unless the user asks.
+- Code or test changes to an app the factory built go through `/code-factory fix` (small) or
+  `/code-factory followup` (a change in requirements); after work outside it, run `/code-factory rescan`.
+- Never commit secrets. Don't open pull requests unless the user asks. Push only a factory job's
+  feature branch when the job is done.

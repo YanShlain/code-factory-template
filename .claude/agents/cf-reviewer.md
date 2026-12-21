@@ -28,6 +28,10 @@ the `## Independent check` section below, and go through checklist items 1-7.
 and finish the review. You may add findings, but don't drop a pass 1 finding because a builder
 explains it: drop it only if the code proves it wrong, and say where.
 
+**Full review on request (prompt says `FULL REVIEW`).** The job is done and the user asked for a fresh
+look. Review all the code as in pass 1 and 2, whatever earlier reviews said. Number every finding with
+its size (small, medium, large) and a one-line fix: the user picks which ones go to `/code-factory fix`.
+
 **Recheck (prompt says `RECHECK`).** This version was reviewed before. Read only what the prompt lists:
 the changes, the open findings and checks.md, plus the code right around a change when you need it. Do
 both passes on that. Check that each open finding is fixed and that the changes broke nothing. The

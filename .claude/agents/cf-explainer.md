@@ -74,7 +74,9 @@ them up to date with what this version and round changed. The factory refuses to
 if one of them wasn't written in this stage.
 
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
-added. It must mention `docs/<job>`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
+added. It must mention `docs/<job>`. CLAUDE.md says that code or test changes to this app go through
+`/code-factory fix` (small) or `/code-factory followup` (a requirement change), and `/code-factory rescan`
+after work outside the factory; job.py checks for `/code-factory fix`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
 add it if missing and keep the rest.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
@@ -87,5 +89,10 @@ For the report in an existing repo:
   env vars) in the sections where that information already lives.
 - Both must mention `docs/<job>/` (where the design and walkthrough are); job.py checks this.
 - Do not create AGENTS.md or add `@AGENTS.md`; if AGENTS.md exists, update it the same way.
+
+## Docs request (prompt says `DOCS REQUEST`)
+
+Do only what the request file asks, in README.md, walkthrough.md, `docs/DESIGN.md`, AGENTS.md or
+CLAUDE.md. Never change code or tests (job.py checks). Reply `REPORT: docs - <what changed>`.
 
 Reply with one line: `REPORT: written walkthrough.md README.md AGENTS.md CLAUDE.md`.
