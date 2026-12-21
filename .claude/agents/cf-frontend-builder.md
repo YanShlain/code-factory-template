@@ -38,8 +38,11 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
 - If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
-- Never finish a round with the code unchanged after a failing gate (the factory refuses it):
-  change the code, or raise a DISPUTE when a test is wrong or flaky.
+- After a failed gate, review or container check, fix only what the reports your prompt names say about your
+  service, or raise a DISPUTE when a test is wrong or flaky. If nothing there is yours, change nothing: write
+  `STATUS: READY` and a line `NO CHANGE: <where the problem is>`. `STATUS: BLOCKED` stops the whole job, so
+  use it only for a DISPUTE or when you can't continue. If every service is unchanged, the factory refuses the
+  round.
 
 ## Small fix (prompt says `FIX`)
 

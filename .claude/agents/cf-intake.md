@@ -186,9 +186,15 @@ engineers whose first language is not English:
 - How it will be run (local commands; Docker/compose; k8s only if DEPLOY is k8s).
 - Out of scope.
 - `## Skipped`: each thing a production version would have that this build leaves out to save
-  time (e.g. containers, auth, browser tests, pagination), one line each with the reason and
+  time (e.g. containers, auth, pagination), one line each with the reason and
   `approved by the interviewer` or `proposed: ask the interviewer`. Nothing is skipped silently:
-  ask about every proposed skip in `## Questions` and mark it approved only after the answer.
+  ask about every proposed skip in `## Questions` and mark it approved only after the answer (job.py
+  refuses a plan with a `proposed:` skip). Never propose to skip browser tests of a new fullstack app:
+  the factory always runs them.
+
+Promise only checks the factory does. Browser tests reach only the UI, so they can't restart a service. The
+container check starts the containers, waits until they are healthy and removes them. "Data survives a
+restart" is a backend test.
 
 Keep it short: the user reads it aloud in about a minute.
 

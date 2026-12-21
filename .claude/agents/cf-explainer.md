@@ -69,9 +69,10 @@ implements each requirement or handles each failure mode. Change nothing else th
 ## 3. `AGENTS.md` and `CLAUDE.md` (workspace root)
 
 Every cycle (the first build, a change request, a regate after the user's own edits) ends here,
-so rewrite walkthrough.md, README.md, AGENTS.md (if present) and CLAUDE.md each time, bringing
-them up to date with what this version and round changed. The factory refuses to finish the job
-if one of them wasn't written in this stage.
+so update walkthrough.md each time (the factory checks), and read README.md, AGENTS.md (if present) and
+CLAUDE.md against what this version and round changed. Edit only what is missing or wrong: a correct file
+stays as it is. Take install and run commands from the code and the build files, not from design.md. The
+other files in `docs/<job>/` are locked: never edit them; name a mistake there in your reply.
 
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
 added. It must mention `docs/<job>`. CLAUDE.md says that code or test changes to this app go through

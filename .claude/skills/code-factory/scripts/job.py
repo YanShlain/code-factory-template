@@ -20,9 +20,11 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
   job.py review <job>                  full review of a done job's current code; the user picks what to fix
   job.py docs <job> --file F           documentation request on a done job; no code change, no gate
   job.py regate <job>                  after the user's own code edits: gate + review again
-  job.py package <job>                 check the containers of a done job (runs by itself when DEPLOY is docker|k8s)
+  job.py package <job>                 check the containers of a done job (with DEPLOY docker|k8s they are also
+                                       checked before the review, by themselves)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
   job.py restore <job>                 put back approved docs that were changed after their lock
+  job.py check-tests <job>             what the end of the tests stage checks, without moving the job
   job.py approve-tests <job> [--user]  apply cf-arbiter's (or the user's) approval of a test change or dispute
   job.py reject-tests <job> [--user]   apply a rejection: put the baseline tests back, or a dispute -> build
   job.py precommit                     git pre-commit hook: refuse staged test changes not yet reviewed
@@ -78,6 +80,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     pick_python,
     python_tests,
     round_dir,
+    service_sha,
     services,
     sha256,
     source_sha,
@@ -106,7 +109,7 @@ TRANSITIONS: dict[str, set[str]] = {
     "review": {"report", "done", "build", "tests", "needs-human"},  # done: only a 'fix', which has no report
     "report": {"done"},
     "done": set(),  # left only by the followup, regate and package commands
-    "package": {"done", "build"},  # optional, started on a done job by 'job.py package'
+    "package": {"review", "done", "build"},  # before the review when DEPLOY asks for it, or on a done job
     "rescan": {"gate"},  # rescan, fix, audit and docs are started on a done job by their commands
     "fix": {"gate", "needs-human"},
     "audit": {"done"},
@@ -242,7 +245,37 @@ def missing_headings(path: Path, headings: list[str]) -> list[str]:
     return [h for h in headings if h not in text]
 
 
-def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build") -> None:
+def containers_asked(job: dict[str, Any]) -> bool:
+    return job.get("deploy") in ("docker", "k8s")
+
+
+def only_services(job: dict[str, Any], names: list[str]) -> None:
+    """The builders the next build starts: these services, or every one when it isn't known which has work."""
+    known = [s["name"] for s in services(job)]
+    job["build_services"] = names if names and all(n in known for n in names) else []
+
+
+def named_services(path: Path, header: str) -> list[str]:
+    return [n.strip() for n in header_value(path, header).split(",") if n.strip()]
+
+
+def gate_finished(root: Path, job: dict[str, Any]) -> None:
+    """From here on, a change to this code needs an ADJUSTMENTS.md entry (whether the gate passed or not)."""
+    job["gate_entries"] = len(adjustment_entries(root, job))
+    job["gated_sha"] = source_sha(root, job)
+    job["gated_services"] = {s["name"]: service_sha(root, job, s) for s in services(job)}
+    if "rework_at" not in job:
+        job["rework_at"], job["rework_round"] = now(), job["round"]
+
+
+def write_decision(dd: Path, reports: list[Path]) -> None:
+    (dd / "decision.md").write_text("NEEDS-HUMAN\n\n" + "\n\n".join(
+        f"# {p.name}\n\n{p.read_text(encoding='utf-8')}" for p in reports), encoding="utf-8")
+
+
+def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build",
+               fix_in: list[str] | None = None) -> None:
+    only_services(job, fix_in or [])
     job["round"] += 1
     if job["round"] - job.get("round_base", 0) > CONFIG["max_rounds"]:  # counted since the last resume
         job["stage"] = "needs-human"
@@ -477,7 +510,8 @@ def _files_before_job(root: Path, job: dict[str, Any]) -> set[str]:
     return set(json.loads(p.read_text(encoding="utf-8"))["files"]) if p.exists() else set()
 
 
-def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
+def check_tests(root: Path, job: dict[str, Any]) -> None:
+    """What the test writer must deliver. Changes no file and only notes the red phase in job."""
     dd, sd = docs_dir(root, job["id"]), code_root(root, job)
     if not first_line(dd / "tests.md").startswith("STATUS: READY"):
         raise Refused("tests.md must start with 'STATUS: READY'")
@@ -542,8 +576,11 @@ def check_tests_and_lock(root: Path, job: dict[str, Any]) -> None:
         job["red_phase"] = f"confirmed for Python tests (pytest exit {code}) at {now()}" + (
             "; UI and browser tests run from the first gate (the builders install the dependencies)"
             if any(s["type"] == "react" for s in svcs) else "")
-    set_baseline(root, job)
     job["test_count"] = len(names)
+
+
+def lock_tests(root: Path, job: dict[str, Any]) -> None:
+    set_baseline(root, job)
     job.pop("open_dispute", None)
     job.pop("dispute_decision", None)
 
@@ -621,11 +658,12 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             job["difficulty"] = diff
             job["title"] = header_value(req, "TITLE") or job.get("title", job["id"])
             job["deploy"] = (header_value(req, "DEPLOY") or "local").lower()
-            if job["deploy"] in ("docker", "k8s"):  # containers were asked for: done hands over to the package check
+            if containers_asked(job):  # containers were asked for: checked before the review
                 job["repackage"] = True
             job["stack"] = header_value(req, "STACK")
             job["services"] = parse_services(header_value(req, "SERVICES"), kind, root.resolve(), is_existing(job))
             job["storage"] = check_storage(req)
+            check_skipped(dd / "plan.md")
 
     elif frm == "approve-plan":
         if to == "spec" and not job.pop("_approved", False):
@@ -649,7 +687,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         check_agent_docs(root, job)
 
     elif frm == "tests":
-        check_tests_and_lock(root, job)
+        check_tests(root, job)
+        lock_tests(root, job)
 
     elif frm == "fix":
         report = round_dir(root, job) / "fix.md"
@@ -657,7 +696,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         if to == "needs-human":
             if status != "STATUS: BLOCKED":
                 raise Refused(f"needs-human from fix requires 'STATUS: BLOCKED' in {report}")
-            (dd / "decision.md").write_text(f"NEEDS-HUMAN\n\n{report.read_text(encoding='utf-8')}", encoding="utf-8")
+            write_decision(dd, [report])
         else:
             if status != "STATUS: READY":
                 raise Refused(f"{report} must start with 'STATUS: READY' (it says '{status or 'missing'}')")
@@ -683,6 +722,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         no_entry = missing_entry(root, job)
         if no_entry:
             raise Refused(no_entry)
+        unchanged = source_sha(root, job) == job.get("gate_source_sha") and not changed_tests(root, job)
+        if unchanged and not trace_problems(root, job):
+            to = "done"  # only documents changed: there is nothing to gate or review
 
     elif frm == "build":
         texts = {p: p.read_text(encoding="utf-8") if p.exists() else "" for p in build_files(root, job)}
@@ -701,11 +743,16 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 raise Refused("moving back to tests needs a build file with 'STATUS: BLOCKED' and a 'DISPUTE:' line")
             if too_many_disputes(dd, job):
                 to = "needs-human"
-            else:
+            else:  # the builders that are READY stay ready
+                only_services(job, [s["name"] for s, p in zip(services(job), texts, strict=True)
+                                    if not texts[p].lstrip().startswith("STATUS: READY")])
                 job["open_dispute"] = True  # cf-arbiter rules on it before the test writer runs
                 job.pop("dispute_decision", None)
-        elif to == "needs-human" and not any(t.lstrip().startswith("STATUS: BLOCKED") for t in texts.values()):
-            raise Refused("needs-human from build requires a build file with 'STATUS: BLOCKED'")
+        elif to == "needs-human":
+            blocked = [p for p, t in texts.items() if t.lstrip().startswith("STATUS: BLOCKED")]
+            if not blocked:
+                raise Refused("needs-human from build requires a build file with 'STATUS: BLOCKED'")
+            write_decision(dd, blocked)
 
     elif frm == "gate":
         checks = round_dir(root, job) / "checks.md"
@@ -716,12 +763,17 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if header_value(checks, "SOURCE_SHA") != source_sha(root, job):
                 raise Refused("the code changed after the gate ran; re-run the gate")
             job["gate_source_sha"] = source_sha(root, job)
-            job["gate_entries"] = len(adjustment_entries(root, job))
+            gate_finished(root, job)
+            job["passed_at"], job["passed_round"] = now(), job["round"]
+            if job.get("repackage"):  # a container problem found after the review would repeat it
+                to, job["review_next"] = "package", True
         elif to == "build":
             if gate != "GATE: FAIL":
                 raise Refused("gate -> build needs a 'GATE: FAIL' checks.md for this round")
             job["failed_gate"] = f"{header_value(checks, 'SOURCE_SHA')}:{header_value(checks, 'TESTS_SHA')}"
-            bump_round(root, job, frm, f"gate failed in round {job['round']}")
+            gate_finished(root, job)
+            bump_round(root, job, frm, f"gate failed in round {job['round']}",
+                       fix_in=named_services(checks, "FAILED_IN"))
             return
 
     elif frm == "review":
@@ -739,7 +791,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         elif to == "build":
             if verdict != "VERDICT: CHANGES":
                 raise Refused("review -> build needs 'VERDICT: CHANGES'")
-            bump_round(root, job, frm, f"review requested changes in round {job['round']}")
+            job["repackage"] = containers_asked(job)  # the containers must hold the final code
+            bump_round(root, job, frm, f"review requested changes in round {job['round']}",
+                       fix_in=named_services(review, "FIX_IN"))
             return
         elif to == "tests":  # a test that can't fail, or that forces test-only code
             text = review.read_text(encoding="utf-8") if review.exists() else ""
@@ -749,9 +803,11 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
                 job["stage"] = "needs-human"
                 log(job, frm, "needs-human", "test dispute limit reached")
                 return
+            job["repackage"] = containers_asked(job)
             job["open_dispute"] = True
             job.pop("dispute_decision", None)
-            bump_round(root, job, frm, f"review disputes a test in round {job['round']}", to="tests")
+            bump_round(root, job, frm, f"review disputes a test in round {job['round']}", to="tests",
+                       fix_in=named_services(review, "FIX_IN"))
             return
         elif to == "needs-human":  # builders can't fix a misread requirement; the user decides
             if verdict != "VERDICT: MISREAD":
@@ -763,20 +819,25 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
     elif frm == "package":
         pkg = round_dir(root, job) / "package.md"
         result = first_line(pkg)
-        if to == "done":
+        on_pass = "review" if job.get("review_next") else "done"
+        if to in ("review", "done"):
+            if to != on_pass:
+                raise Refused(f"this container check goes to '{on_pass}' when it passes")
             if result not in ("PACKAGE: PASS", "PACKAGE: BLOCKED"):
                 raise Refused(f"package.md says '{result or 'missing'}'; run the package check "
                               "(FAIL goes to build)")
             unchanged_since_gate(root, job)
             job["package"] = f"{result.split(': ')[1]} in round {job['round']}"
             job.pop("repackage", None)
+            job.pop("review_next", None)
             log(job, frm, to, f"package check {job['package']}")
             job["stage"] = to
             return
         elif to == "build":
             if result != "PACKAGE: FAIL":
                 raise Refused("package -> build needs 'PACKAGE: FAIL'")
-            job["repackage"] = True  # once the fixed code reaches done again, re-run the package check
+            job["repackage"] = True  # check the containers again once the fixed code passes the gate
+            job.pop("review_next", None)
             bump_round(root, job, frm, f"package check failed in round {job['round']}")
             return
 
@@ -792,10 +853,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         if not readme.exists() or ref not in readme.read_text(encoding="utf-8").replace("\\", "/"):
             raise Refused(f"README.md is missing or does not mention {ref}")
         check_agent_docs(root, job, ref)
-        docs = [walk, readme, root / "CLAUDE.md", *[p for p in [root / "AGENTS.md"] if p.exists()]]
-        stale = [p.name for p in docs if p.stat().st_mtime < job.get("report_started", 0)]
-        if stale:  # each cycle (first build, followup, regate) must leave the docs current
-            raise Refused(f"not updated in this report stage: {stale}; the explainer rewrites them every cycle")
+        # The guides are checked for content above: a correct one needs no rewrite.
+        if walk.stat().st_mtime < job.get("report_started", 0):
+            raise Refused(f"not updated in this report stage: ['{WALKTHROUGH}']; it describes the last round")
         unchanged_since_gate(root, job)
 
     if to == "spec" and frm in ("intake", "approve-plan"):
@@ -825,6 +885,14 @@ def table_rows(text: str) -> list[list[str]]:
             if ln.strip().startswith("|")]
     rules = [i for i, r in enumerate(rows) if all(re.fullmatch(r":?-+:?", c) for c in r)]
     return [r for i, r in enumerate(rows) if i not in rules and i + 1 not in rules]
+
+
+def check_skipped(plan: Path) -> None:
+    """Nothing is left out of the build without the user's answer."""
+    open_skips = [ln.strip() for ln in section(plan.read_text(encoding="utf-8"), "## Skipped").splitlines()
+                  if re.search(r"\bproposed\b[`*]*\s*:", ln, re.I)]
+    if open_skips:
+        raise Refused(f"plan.md skips something nobody approved: {open_skips}; ask the user first (NEEDS-INFO)")
 
 
 def check_questions(req: Path) -> None:
@@ -1249,10 +1317,17 @@ def cmd_next(args: argparse.Namespace) -> None:
     if job.get("change_request") and stage in ("intake", "spec", "tests", "build", "review", "report"):
         ctx.append(f"This version implements the change request in {job['change_request']}.")
     if stage in ("build", "fix") and job["round"] > 1:
-        prev = round_dir(root, job, job["round"] - 1)
-        for f in ("checks.md", "review.md", "package.md"):
-            if (prev / f).exists():
-                ctx.append(f"Fix what {prev / f} reports.")
+        for n in range(job["round"] - 1, job.get("cycle_round", 0), -1):  # a round may have stopped before its gate
+            reports = [r for f in ("checks.md", "review.md", "package.md")
+                       if (r := round_dir(root, job, n) / f).exists()]
+            if reports:
+                ctx += [f"Fix what {r} reports." for r in reports if not first_line(r).endswith("PASS")]
+                break
+    if job.get("user_note") and stage in ("spec", "tests", "build", "fix"):
+        ctx.append(f"The user decided how to continue: read {job['user_note']} and follow it.")
+    if stage == "tests":
+        ctx.append(f'When everything is written, run: python "{SCRIPTS / "job.py"}" --root "{root}" check-tests '
+                   f"{job['id']}. Fix what it refuses before you reply.")
     if stage == "rescan":
         diff = write_diff(root, job)
         ctx.append("RESCAN: the code or a decision changed outside the factory. Follow 'Rescan' in your rules. "
@@ -1276,7 +1351,8 @@ def cmd_next(args: argparse.Namespace) -> None:
                    + (f"the open findings in {last}, " if last else "")
                    + f"and {round_dir(root, job) / 'checks.md'}. Don't read the whole repo again.")
     if stage in ("build", "fix") and "gate_entries" in job:
-        ctx.append(f"Add an entry for your change to {dd / ADJUSTMENTS} (the format is in the shared rules).")
+        ctx.append(f"If you change code, add an entry for it to {dd / ADJUSTMENTS} (the format is in the shared "
+                   "rules).")
     arb = round_dir(root, job) / ARBITER
     if stage == "tests" and job.get("dispute_decision") == "approved":
         ctx.append(f"cf-arbiter approved a test change for a dispute: apply exactly the change {arb} describes, "
@@ -1290,6 +1366,8 @@ def cmd_next(args: argparse.Namespace) -> None:
     elif stage == "build":
         spawns = []
         for s in services(job):
+            if job.get("build_services") and s["name"] not in job["build_services"]:
+                continue
             st = CONFIG["service_types"][s["type"]]
             spawns.append({"subagent_type": st["agent"], "model": model_for(job, st["model_key"]),
                            "prompt": f"{prompt} Service: {s['name']} ({s['type']}). "
@@ -1309,7 +1387,8 @@ def cmd_next(args: argparse.Namespace) -> None:
     elif stage == "gate":
         out.update({"action": "gate", "command": f'python "{SCRIPTS / "checks.py"}" {job["id"]}'})
     elif stage == "package":
-        out.update({"action": "package", "command": f'python "{SCRIPTS / "checks.py"}" --package {job["id"]}'})
+        out.update({"action": "package", "command": f'python "{SCRIPTS / "checks.py"}" --package {job["id"]}',
+                    "on_pass": "review" if job.get("review_next") else "done"})
     elif stage == "needs-info":
         out.update({"action": "ask-user", "show": "## Questions", "file": str(dd / "requirements.md")})
     elif stage == "approve-plan":
@@ -1345,7 +1424,8 @@ def start_cycle(job: dict[str, Any]) -> None:
     job["round_base"] = job["cycle_round"] = job["round"]
     job["round"] += 1
     job["cycle_at"] = now()
-    job.pop("failed_gate", None)
+    for key in ("failed_gate", "build_services", "user_note"):
+        job.pop(key, None)
 
 
 def add_cost(root: Path, job: dict[str, Any]) -> None:
@@ -1353,9 +1433,15 @@ def add_cost(root: Path, job: dict[str, Any]) -> None:
     entries = adjustment_entries(root, job)
     if all("\n- Cost:" in e for e in entries):
         return
-    rounds = job["round"] - job.get("cycle_round", 0)
-    secs = (dt.datetime.now() - dt.datetime.fromisoformat(job.get("cycle_at", job["created"]))).total_seconds()
-    cost = f"- Cost: a cycle of {rounds} round{'' if rounds == 1 else 's'}, {fmt_secs(secs)}"
+    new = sum("\n- Cost:" not in e for e in entries)
+    if "cycle_at" in job:
+        rounds, start, end = job["round"] - job.get("cycle_round", 0), job["cycle_at"], now()
+    else:  # the first build is not rework: count from its first finished gate to the last passed one
+        start = job.get("rework_at", now())
+        rounds, end = job["round"] - job.get("rework_round", job["round"]), max(start, job.get("passed_at", now()))
+    secs = (dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds()
+    cost = "- Cost: " + (f"{rounds} extra round{'' if rounds == 1 else 's'}, {fmt_secs(secs)}"
+                         if rounds else "no extra round") + (f" (for the {new} changes together)" if new > 1 else "")
     p = docs_dir(root, job["id"]) / ADJUSTMENTS
     head = p.read_text(encoding="utf-8").split("\n## ", 1)[0].rstrip("\n")
     p.write_text(head + "\n\n" + "\n\n".join(
@@ -1415,7 +1501,8 @@ def cmd_followup(args: argparse.Namespace) -> None:
         if (dd / name).exists():
             os.replace(dd / name, archive / name)
     frm = job["stage"]
-    job.pop("fix", None)
+    for key in ("fix", "build_services", "user_note", "review_next"):
+        job.pop(key, None)
     job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0,
                 "cycle_at": now(), "size": None,
                 "change_request": str(dst), "stage": "intake"})
@@ -1527,6 +1614,8 @@ def cmd_resume(args: argparse.Namespace) -> None:
     job["round_base"] = job["round"] - 1
     job.pop("failed_gate", None)  # the user decided what happens next
     job["disputes"] = 0
+    job["user_note"] = str(dst)
+    only_services(job, [])  # the decision may concern any of them
     job["stage"] = build_stage(job) if args.stage == "build" else args.stage
     log(job, "needs-human", job["stage"], f"human note {dst.name}")
     save(root, job)
@@ -1543,6 +1632,16 @@ def cmd_restore(args: argparse.Namespace) -> None:
             shutil.copy2(bad, state_dir(root, job["id"]) / f"rejected-{name}")
         shutil.copy2(state_dir(root, job["id"]) / "locked" / name, bad)
     print(f"{job['id']}: restored {changed or 'nothing'}")
+
+
+def cmd_check_tests(args: argparse.Namespace) -> None:
+    """Lets the test writer find a refusal before it replies."""
+    root = root_dir(args)
+    job = load(root, args.job)
+    if job["stage"] != "tests":
+        raise Refused(f"check-tests works in the tests stage; this job is at '{job['stage']}'")
+    check_tests(root, job)
+    print(f"{job['id']}: the tests are ready ({job['test_count']} Python tests)")
 
 
 def cmd_approve_tests(args: argparse.Namespace) -> None:
@@ -1663,6 +1762,7 @@ def main() -> None:
     add("package", cmd_package, "job")
     add("resume", cmd_resume, "job", "stage", file={"required": True})
     add("restore", cmd_restore, "job")
+    add("check-tests", cmd_check_tests, "job")
     add("approve-tests", cmd_approve_tests, "job", user={"action": "store_true"})
     add("reject-tests", cmd_reject_tests, "job", user={"action": "store_true"})
     add("precommit", cmd_precommit)

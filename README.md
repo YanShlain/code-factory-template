@@ -50,12 +50,12 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 | Build | One builder per service, in parallel. Extra tests an agent needs while working go in `tmp_test_*.py`: git-ignored, and deleted when the job is done | `build-<service>.md` |
 | Gate | Lint, strict types, all tests, a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
 | Review | Independent check against the brief, a critical-logic list for you to audit, and an audit of the risk tests; a test that can't fail is disputed and goes to `cf-arbiter` | `rounds/N/review.md` |
-| Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are rewritten every cycle | `walkthrough.md` |
-| Containers | Docker Compose (and Kubernetes if asked) start once; required when the requirements ask for containers | `rounds/N/package.md` |
+| Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are brought up to date | `walkthrough.md` |
+| Containers | Docker Compose (and Kubernetes if asked) start once; when the requirements ask for containers this runs before the review | `rounds/N/package.md` |
 
 Small jobs on a finished app need no intake or plan: `/code-factory fix <task>` (one builder writes a
 failing test and fixes it), `/code-factory review` (a fresh full review; you pick what to fix) and
-`/code-factory docs <request>`. Every change after the first implementation is logged in
+`/code-factory docs <request>`. Every change after the first gate is logged in
 `docs/<job>/ADJUSTMENTS.md`: what changed, why it was needed, why it was not right the first time, and
 what it cost. The gate refuses a change without an entry.
 

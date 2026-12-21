@@ -38,6 +38,12 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
   `Edge cases` item into at least one test.
 - When several answers are valid, assert validity, not one exact answer.
 
+**No duplicates.** One test may prove several things: a success criterion, a design scenario and a failure
+mode. Before you write a test, look for one that already sends that input. If there is one, extend it (or add
+a parametrize case), name every id it covers in its docstring (`"""FR-4, FM-11: ..."""`) and list it in each
+of their rows in the test map. When a failure mode and a criterion need the same input, write only the
+`test_risk_*` test. Two tests that would fail for the same bug are one too many.
+
 Python test name prefixes (the factory checks that each required one exists):
 - `test_example_*`: every Example scenario, with Given/When/Then comments. For a backend job these go
   through the external interface and also check status codes, headers and error bodies.
@@ -50,7 +56,8 @@ Python test name prefixes (the factory checks that each required one exists):
   budget.
 - `test_api_*` (fullstack only): the backend's external interface end to end, including status
   codes, headers and error bodies.
-- `test_risk_*`: **exactly one per `FM-n` in design.md's Failure Modes**. The
+- `test_risk_*`: every `FM-n` in design.md's Failure Modes needs one test that proves it (see "No
+  duplicates"). The
   docstring starts with the id, e.g. `"""FM-3: two concurrent writers on the same unique key."""`.
   Use the FM's `Trigger:` exactly and assert its `Expect:`; never invent a milder trigger. Ask
   yourself: would this test fail if the protection were missing? If not, it protects nothing.
@@ -82,6 +89,8 @@ Per service listed in requirements.md's SERVICES line:
   - one test per flow in design.md's User Flows, driven through the UI from `page.goto("/")` to
     the result the user came for, plus one that shows a server-side error reaching the user.
     Nothing is mocked. Keep it to 2-4 tests: details belong in the service tests.
+  - to tick a box, use `click()` and then `expect(box).to_be_checked()` (or `not_to_be_checked()`), never
+    `check()` / `uncheck()`: those fail when the box changes only after the server replies
   - find elements only by the roles and texts design.md names; wait with `expect(...)`, never
     with sleeps
   - all tests share one running app: each uses its own data and none relies on another's
@@ -151,6 +160,9 @@ dependencies.
 You don't rule on a DISPUTE from a builder or the reviewer: cf-arbiter does. When the prompt says
 cf-arbiter approved a test change, apply exactly the change its `arbiter.md` describes (section
 `## Test change`), nothing more. The reason is already logged in ADJUSTMENTS.md.
+
+Before you reply, run the `check-tests` command from your prompt. It runs the factory's own checks (names,
+tags, test map, ruff, red phase) and changes nothing. Fix what it refuses and run it again.
 
 Never weaken a test to make it pass. Never create or edit implementation files.
 

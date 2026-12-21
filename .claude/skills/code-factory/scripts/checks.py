@@ -68,6 +68,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     owner,
     pick_python,
     round_dir,
+    service_sha,
     services,
     source_sha,
     state_dir,
@@ -428,7 +429,11 @@ def summary_line(out: str) -> str:
 
 def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps: list[Step]) -> list[str]:
     lines = [f"{verdict}", f"ROUND: {job['round']}", f"SOURCE_SHA: {source_sha(root, job)}",
-             f"TESTS_SHA: {tests_sha(root, job)}", ""]
+             f"TESTS_SHA: {tests_sha(root, job)}"]
+    failed = [s for s in steps if not s[1]]
+    # The service to fix. A browser test or a shared check names none: any service can be the cause.
+    where = [s["name"] for s in services(job) if failed and failed[0][0].startswith(f"{s['name']}: ")]
+    lines += [f"FAILED_IN: {n}" for n in where if name == "checks.md"] + [""]
     for step_name, passed, out in steps:
         extra = f" - {summary_line(out)}" if "pytest" in step_name and summary_line(out) else ""
         secs = f" ({TIMES[step_name]:.0f} s)" if step_name in TIMES else ""
@@ -437,7 +442,6 @@ def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps
     slow = [f"{n}: {s:.0f} s" for n, s in TIMES.items() if re.search(r"pytest|: test$", n) and s > budget]
     if slow:
         lines += ["", f"## Over the test-time budget ({budget} s per test run)", *[f"- {x}" for x in slow]]
-    failed = [s for s in steps if not s[1]]
     if failed:
         lines += ["", f"## Failure: {failed[0][0]}", "```", tail(failed[0][2]), "```"]
     else:
@@ -595,7 +599,8 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
     # Which service(s) this builder owns: from its prompt, else every service of its type.
     typed = [s["name"] for s in services(job) if not svc_type or s["type"] == svc_type]
     named = service_from_transcript(data)
-    for name in [named] if named in typed else typed:
+    mine = [named] if named in typed else typed
+    for name in mine:
         build_md = docs_dir(root, job["id"]) / f"build-{name}.md"
         if build_md.exists() and build_md.read_text(encoding="utf-8").lstrip().startswith("STATUS: BLOCKED"):
             continue  # the builder is deliberately stopping to raise a dispute
@@ -605,7 +610,9 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
             print(f"[code-factory gate] '{step_name}' failed for job {job['id']}. Fix the implementation "
                   f"(never the tests) and finish again.\n{tail(out, 40)}", file=sys.stderr)
             sys.exit(2)
-    no_entry = missing_entry(root, job)
+    before = job.get("gated_services", {})  # a builder that changed nothing owes no entry for another's change
+    changed = any(before.get(s["name"]) != service_sha(root, job, s) for s in services(job) if s["name"] in mine)
+    no_entry = missing_entry(root, job) if changed else ""
     if no_entry:
         print(f"[code-factory gate] {no_entry}. Add it and finish again.", file=sys.stderr)
         sys.exit(2)

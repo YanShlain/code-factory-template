@@ -41,7 +41,7 @@ them.
 | `/code-factory docs [job] <request>` | Update the docs (README, walkthrough, `docs/DESIGN.md`); no code change, no gate |
 | `/code-factory rescan [job] [note]` | Code or a decision changed outside the factory (a plain session, commits by others): update requirements, design and logs, then gate + a review of the changes |
 | `/code-factory regate [job]` | The user edited code by hand (no requirement change): gate + review + report again |
-| `/code-factory package [job]` | Build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job. Runs by itself when DEPLOY is docker or k8s |
+| `/code-factory package [job]` | Build and start the containers once (docker compose; Kubernetes if DEPLOY is k8s) on a done job. When DEPLOY is docker or k8s they are also checked before the review, by themselves |
 | `/code-factory reject <job> <reason>` | Drop a job |
 | `/code-factory dashboard` | Open the progress board |
 
@@ -140,7 +140,7 @@ than one service is built:
   .claude/worktrees/<job>-<service> feature/<job>`. Never use the Agent tool's `isolation:
   "worktree"`: it cuts from the default branch, not the feature branch.
 - **Prepare each worktree before its builder starts**, in one background command per worktree:
-  python services run their dependency sync (e.g. `uv sync --extra dev`); react services run
+  python services run their dependency sync (e.g. `uv sync`); react services run
   `npm ci` and, if the gate uses Playwright, `npx playwright install chromium` (the browser is
   cached per machine, so this is fast after the first time).
 - Spawn each builder with its prompt exactly as printed, plus a WORKTREE note: its worktree path,
@@ -163,20 +163,21 @@ Repeat until the action is `ask-user` or `stop`:
    - `spawn-parallel`: call the Agent tool once per entry in `agents`, **all in one message**,
      each with its `subagent_type`, `model` and `prompt` exactly as printed. Wait until every
      one has replied before advancing.
+     After a failure it lists only the builders with work: the service that failed, the ones review.md's
+     `FIX_IN` names, or the one that raised the dispute. A `READY` reply with `NO CHANGE` is fine.
    - `gate`: run the printed command. A service whose files haven't changed since its checks passed in
-     this round (usually in the builder's Stop hook) is not tested again; checks.md marks it "reused". Exit 0 → `advance <job> review`. Exit 1 →
+     this round (usually in the builder's Stop hook) is not tested again; checks.md marks it "reused". Exit 0 → `advance <job> review` (when DEPLOY is docker or k8s, job.py goes to `package` first). Exit 1 →
      `advance <job> build` (the round goes up; at the round limit the job moves to
      needs-human). Exit 2 (BLOCKED): approved docs changed → see Guardrails, then
      run the same command again; test files changed → run `job.py next` (cf-arbiter reviews them); requirements and tests don't match → spawn `cf-test-writer` with the header of its last prompt plus the printed text, then run `job.py next`; no browser → tell the user what it printed, stop, and run it again
      when they say it's fixed. For a new fullstack job the gate ends with
      browser tests of the whole running app; screenshots are in `rounds/N/e2e/`.
    - `package` (DEPLOY docker|k8s, or the user asked): run the printed command.
-     - Exit 0 → `advance <job> done`.
-     - Exit 1 → `advance <job> build` (the fix runs through gate → review → report, then the
-       loop prints `start-package` to check the containers again).
-     - Exit 2 (BLOCKED) → `advance <job> done`, tell the user what to fix in their
-       environment (start Docker Desktop, enable Kubernetes), and **stop the loop**: don't run
-       `start-package` again until they say it's fixed.
+     - Exit 0 → advance to the JSON's `on_pass`: `review` (checked before the review), or `done`.
+     - Exit 1 → `advance <job> build` (after the fix, the gate and then the containers run again).
+     - Exit 2 (BLOCKED) → advance to `on_pass` too, and tell the user that the containers were not
+       checked, what to fix in their environment (start Docker Desktop, enable Kubernetes), and that
+       `/code-factory package` checks them once the job is done.
    - `start-package`: run the printed command, then continue the loop.
    - `run`: run the printed command (`approve-tests` or `reject-tests`, applying cf-arbiter's
      decision), then continue the loop.
@@ -196,7 +197,7 @@ Repeat until the action is `ask-user` or `stop`:
 | intake | `INTAKE: NEEDS-INFO ...` | `needs-info`, then show the questions and stop |
 | intake | `INTAKE: REJECT ...` | `rejected`, tell the user why and stop |
 | spec | `SPEC: ...` | `tests` (needs design.md, workplan.md, briefing.md, AGENTS.md, CLAUDE.md) |
-| rescan | `RESCAN: updated ...` | `gate` (needs an ADJUSTMENTS.md entry for the changes) |
+| rescan | `RESCAN: updated ...` | `gate` (needs an ADJUSTMENTS.md entry for the changes; when no code or test changed, job.py goes straight to `done`) |
 | rescan | `RESCAN: QUESTION ...` | ask the user, then spawn the agent again with the same prompt plus their answer |
 | tests | `TESTS: ...` | `build` (sets the tests baseline: hash and a copy of every test file; checks the red phase) |
 | build | every builder `READY` | `gate` |
@@ -230,7 +231,7 @@ refused again, stop and show the user the refusal.
   review, and links to README.md, docs/<job>/, and the code. Remind the user they can edit
   critical spots by hand and run `/code-factory regate`, and that `/code-factory package` checks
   the containers if the interviewer wants to see them running.
-- **package** (on request, or by itself when DEPLOY is docker|k8s): run `job.py package <job>` (refused unless the job is done and
+- **package** (on request; with DEPLOY docker|k8s the loop also checks containers before the review): run `job.py package <job>` (refused unless the job is done and
   unchanged since the gate), then run the loop.
 - **needs-human**: show decision.md and the last failure, in short. When the user gives
   direction, save it verbatim and run `job.py resume <job> <build|tests|spec> --file <tmp>`.
@@ -283,7 +284,8 @@ The dashboard only reads files.
 - **Push** the feature branch once the job reaches `done` (only if the repo has a remote). Open a pull
   request only when the user asks.
 - **Cost.** When the job reaches `done`, job.py adds a `- Cost:` line with the rounds and the time to
-  this cycle's ADJUSTMENTS.md entries. Add the tokens to it if the session shows them.
+  this cycle's ADJUSTMENTS.md entries (for the first build: only the rework after its first gate). Add the
+  tokens to it if the session shows them, for the same rounds only.
 - **Round limit.** At the limit, decision.md holds every open finding of the last round: show them all.
 - Never edit tests yourself or ask a builder to. After the tests stage, any change to the tests
   (a DISPUTE, or an edit made anywhere, also outside the factory) is reviewed by `cf-arbiter`;

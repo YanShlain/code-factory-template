@@ -128,3 +128,17 @@ def test_example_questions_need_an_importance(ws: Path) -> None:
 
 def test_example_intake_gets_the_checklists(ws: Path) -> None:
     assert str(SCRIPTS.parent / "checklists") in next_action(ws)["prompt"]
+
+
+@pytest.mark.parametrize(("line", "accepted"), [
+    ("- Login: small app. approved by the interviewer", True),
+    ("- Nothing", True),
+    ("- Login: small app. proposed: ask the interviewer", False),
+    ("- Login: small app. `Proposed`: ask the interviewer", False),
+])
+def test_risk_a_skip_nobody_approved_is_refused(ws: Path, line: str, accepted: bool) -> None:
+    write(ws, "docs/j/plan.md", f"# Plan\n\n## Skipped\n{line}\n")
+    if accepted:
+        accept(ws)
+    else:
+        refused(run(ws, "advance", "j", "approve-plan"), "Login")

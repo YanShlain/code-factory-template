@@ -37,7 +37,8 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   performance number, write "No performance target" and nothing else: no perf test is written.
 - `## User Flows` (fullstack): the main flow and any other flow requirements.md asks for, step by
   step: what the user does and sees. Name every control and message the steps use by its
-  accessible role and exact text. The UI tests and the browser tests find elements by them, and
+  accessible role and exact text. For every action, say when the screen changes: at once (and what it
+  shows if the server then refuses), or only after the server replies. The UI tests and the browser tests find elements by them, and
   the frontend builder must use them verbatim.
 - `## API Contract`: every endpoint (method, path, request and response bodies, status codes,
   error format) or CLI command. Every Python service exposes `GET /healthz` → 200.
@@ -64,8 +65,7 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   names the usual ones), with its timeout for each phase. Every path has at least one `FM-n`.
 - `## Failure Modes`: numbered `FM-1`, `FM-2`, ... Each is a concrete way the system can go
   wrong (concurrent writes, invalid or hostile input, missing or expired data, protocol/caching
-  surprises, dependency down). Each has two lines the test writer turns directly into one
-  `test_risk_*`:
+  surprises, dependency down). Each has two lines the test writer turns directly into a test:
   - `Trigger:` the exact input or condition that causes it (a concrete request, payload, value or
     sequence, e.g. "two POSTs with the same key at the same time"), one that really causes it
     when the protection is missing.
@@ -73,8 +73,9 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
     stored state afterwards).
 - `## Scaling`: behavior at the agreed load. Which component saturates first, and the fix (cache,
   replicas, batching, sharding, async work).
-- `## Deployment`: local run commands per service; Docker (a Dockerfile per service plus
-  `docker-compose.yml` with a healthcheck on every service); Kubernetes manifests only if
+- `## Deployment`: local run commands per service (a new Python service installs with plain `uv sync`; its
+  dev tools are in `[dependency-groups] dev`); Docker (a Dockerfile per service plus
+  `docker-compose.yml` with a healthcheck on every service, calling `127.0.0.1`, not `localhost`); Kubernetes manifests only if
   DEPLOY is k8s (namespace = the job id).
 
 Also state the service layout conventions the builders and the gate rely on:
@@ -95,7 +96,8 @@ Also state the service layout conventions the builders and the gate rely on:
   becomes `_`), with a local default, and a Python service keeps every file it stores under the
   folder in `DATA_DIR` (default `data/`). The gate sets both.
 - Browser tests (fullstack): `e2e/test_*.py` at the workspace root, owned by the tests task.
-  They use the running app through the UI address only.
+  They use the running app through the UI address only, so they can't restart a service: a backend test
+  covers data that must survive a restart.
 
 **`docs/DESIGN.md`** (one per repo): under `# Design decisions and trade-offs`, add one bullet for each
 design choice you make (storage, concurrency, libraries, limits), in the same format as intake's
@@ -120,7 +122,7 @@ scope. First line `WORKPLAN: <title>`. Sections (job.py refuses the file if one 
 - `## Order`: what runs first and what runs in parallel. Tests come first and become the baseline; then
   all service tasks run in parallel against design.md.
 - `## Done criteria`: per task, the checks that prove it is done: which tests pass (by name or
-  prefix, including the `test_risk_*` per `FM-n`) and which gate steps succeed.
+  prefix, including the test for each `FM-n`) and which gate steps succeed.
 
 ## 3. `briefing.md`
 
@@ -170,7 +172,7 @@ For the spec in an existing repo:
   and the steps must pass on the finished code (e.g. a dependency sync step first). Format:
   ```json
   {"services": {
-    "api": {"steps": [{"name": "uv sync", "cmd": ["uv", "sync", "--extra", "dev"]},
+    "api": {"steps": [{"name": "uv sync", "cmd": ["uv", "sync"]},
                       {"name": "pytest", "cmd": ["uv", "run", "pytest", "-q"], "timeout": 300}],
             "smoke": {"cmd": ["uv", "run", "uvicorn", "backend.main:app", "--port", "{port}"],
                       "path": "/api/v1/health", "env": {"MOCK_MCP": "true"}}},

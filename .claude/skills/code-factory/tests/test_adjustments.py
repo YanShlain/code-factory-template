@@ -101,4 +101,45 @@ def test_example_done_adds_the_cost_to_this_cycles_entries(ws: Path) -> None:
     ok(run(ws, "advance", "j", "done"))
     old, new = common.adjustment_entries(ws, load(ws))
     assert old.count("- Cost:") == 1 and "9 rounds" in old
-    assert new.count("- Cost:") == 1 and "1 round" in new
+    assert new.count("- Cost:") == 1 and "1 extra round" in new
+
+
+# ---------------------------------------------------------------- the first build, after its first gate
+
+def failed_first_gate(root: Path) -> None:
+    finished(root, "gate")
+    job = load(root)
+    for key in ("gate_entries", "gate_source_sha"):
+        job.pop(key)
+    write(root, "factory/jobs/j/job.json", json.dumps(job))
+    write(root, "docs/j/rounds/1/checks.md", "GATE: FAIL\n")
+    ok(run(root, "advance", "j", "build"))
+
+
+def test_risk_a_fix_after_a_failed_first_gate_needs_an_entry(tmp_path: Path) -> None:
+    failed_first_gate(tmp_path)
+    assert "ADJUSTMENTS.md" in next_action(tmp_path)["agents"][0]["prompt"]
+    write(tmp_path, "app/main.py", "X = 2\n")
+    set_job(tmp_path, stage="gate")
+    assert blocked_for_entry(tmp_path)
+    entry(tmp_path)
+    assert not blocked_for_entry(tmp_path)
+
+
+def test_edge_the_same_code_after_a_failed_gate_needs_no_entry(tmp_path: Path) -> None:
+    failed_first_gate(tmp_path)
+    set_job(tmp_path, stage="gate")
+    assert not blocked_for_entry(tmp_path)
+
+
+def test_example_the_cost_leaves_out_the_first_build(tmp_path: Path) -> None:
+    failed_first_gate(tmp_path)  # the job was created hours before its first gate
+    entry(tmp_path, "one")
+    entry(tmp_path, "two")
+    set_job(tmp_path, stage="package", gate_source_sha=common.source_sha(tmp_path, load(tmp_path)))
+    write(tmp_path, "docs/j/rounds/2/package.md", "PACKAGE: PASS\n")
+    ok(run(tmp_path, "advance", "j", "done"))
+    cost = common.adjustment_entries(tmp_path, load(tmp_path))[0].split("- Cost: ")[1]
+    assert cost.startswith("1 extra round, ")
+    assert "h" not in cost.split(",")[1].split("(")[0]
+    assert "2 changes" in cost

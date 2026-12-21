@@ -360,8 +360,8 @@ async function roundVerdicts(job, n) {
   const dir = `${DOCS}${encodeURIComponent(job.id)}/rounds/${n}/`
   const v = { gate: verdictOf(await fetchFirst(dir + 'checks.md')), review: 'pending', pkg: 'pending' }
   if (v.gate === 'PASS') v.review = verdictOf(await fetchFirst(dir + 'review.md'))
-  if (v.review === 'PASS') v.pkg = verdictOf(await fetchFirst(dir + 'package.md'))
-  const settled = v.gate === 'FAIL' || v.review === 'CHANGES' || v.review === 'PASS'
+  if (v.gate === 'PASS') v.pkg = verdictOf(await fetchFirst(dir + 'package.md'))
+  const settled = v.gate === 'FAIL' || v.pkg === 'FAIL' || v.review === 'CHANGES' || v.review === 'PASS'
   if (settled && n < job.round) roundCache.set(key, v)
   return v
 }

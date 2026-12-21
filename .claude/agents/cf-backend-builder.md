@@ -45,7 +45,10 @@ redirecting command output to `/tmp` or `$TEMP`.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
 - If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
-- Never finish a round with the code unchanged after a failing gate (the factory refuses it).
+- After a failed gate, review or container check, fix only what the reports your prompt names say about your
+  service. If nothing there is yours, change nothing: write `STATUS: READY` and a line
+  `NO CHANGE: <where the problem is>`. `STATUS: BLOCKED` stops the whole job, so use it only for a DISPUTE or
+  when you can't continue. If every service is unchanged, the factory refuses the round.
   When a timing test fails, or passes with little margin, and your hot path is already minimal,
   the measurement is the problem: raise a DISPUTE naming what the test times, don't re-run.
 
@@ -110,12 +113,13 @@ module (e.g. `app/storage.py`) that the rest of the code calls:
 - Typed throughout (mypy --strict); no `Any` unless unavoidable; no suppressions.
 - Short comments where an invariant is enforced, so the candidate can find and explain them.
 
-## Containers (written now, verified once at the end)
+## Containers (written now, started after the gate passes)
 - `Dockerfile` in your service folder: small and reproducible (official Python slim image, uv sync with the
   lockfile, uvicorn as the command).
 - `docker-compose.yml` (if you own it): every service from requirements.md's SERVICES line, built
   from its folder (`.` when the service is the root); a worker reuses its service's image with
-  its own `command:`, with ports and a `healthcheck` per service, and volumes for persistent data.
+  its own `command:`, with ports and a `healthcheck` per service (call `127.0.0.1`,
+  not `localhost`: in small images it can mean IPv6, where the server doesn't listen), and volumes for persistent data.
   For a React service: build from its folder, served on its port.
 - `k8s/` (only when DEPLOY is k8s): a Namespace named after the job id, plus a Deployment and a
   Service per service in that namespace, using the compose image names with

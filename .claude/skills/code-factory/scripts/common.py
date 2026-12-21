@@ -269,15 +269,15 @@ def adjustment_entries(root: Path, job: dict[str, Any]) -> list[str]:
 
 
 def missing_entry(root: Path, job: dict[str, Any]) -> str:
-    """Why the code or tests that changed since the last passed gate lack a complete entry ('' if they don't)."""
+    """Why the code or tests that changed since the last gate lack a complete entry ('' if they don't)."""
     if "gate_entries" not in job:
         return ""  # still the first implementation
-    if source_sha(root, job) == job.get("gate_source_sha"):  # the tests are source files too
+    if source_sha(root, job) == job.get("gated_sha", job.get("gate_source_sha")):  # the tests are source files too
         return ""
     log = f"{CONFIG['docs_dir']}/{job['id']}/{ADJUSTMENTS}"
     new = adjustment_entries(root, job)[job["gate_entries"]:]
     if not new:
-        return f"{log} has no entry for what changed since the last passed gate"
+        return f"{log} has no entry for what changed since the last gate"
     for e in new:
         lacks = [k for k in ENTRY_LINES if not re.search(rf"^- {k}: *\S", e, re.M)]
         if lacks:
@@ -288,6 +288,11 @@ def missing_entry(root: Path, job: dict[str, Any]) -> str:
 def source_sha(root: Path, job: dict[str, Any]) -> str:
     """Hash of every source file of the job (dependency and cache folders excluded)."""
     return manifest_sha(manifest(root, code_files(root, job)))
+
+
+def service_sha(root: Path, job: dict[str, Any], svc: dict[str, str]) -> str:
+    """Hash of one service's own source files."""
+    return manifest_sha(manifest(root, [p for p in code_files(root, job) if owner(root, job, p) == svc["name"]]))
 
 
 def _lang(p: Path) -> str:

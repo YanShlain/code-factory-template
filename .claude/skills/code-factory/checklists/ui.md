@@ -5,6 +5,7 @@
 - Which user flows matter most, and what does the user see at each step?
 - What does the user see while waiting, on success, and on each kind of error?
 - Must it work on a phone screen, and with keyboard only (accessibility)?
+- After an action (tick, delete, save), does the screen change at once, or only after the server replies?
 - What happens to typed input when a request fails?
 - Must data stay current (refresh, polling, live updates)?
 
