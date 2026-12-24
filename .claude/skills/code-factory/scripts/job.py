@@ -58,6 +58,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import draft  # noqa: E402  (scripts folder on sys.path first)
 import tasks  # noqa: E402
+from checks import prove  # noqa: E402
 from common import (  # noqa: E402  (scripts folder on sys.path first)
     ADJUSTMENTS,
     CHECKS_FILE,
@@ -70,6 +71,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     changed_tests,
     code_files,
     code_root,
+    code_sha,
     docs_dir,
     e2e_files,
     first_line,
@@ -300,8 +302,56 @@ def write_decision(dd: Path, reports: list[Path]) -> None:
         f"# {p.name}\n\n{p.read_text(encoding='utf-8')}" for p in reports), encoding="utf-8")
 
 
+def forget_dispute(job: dict[str, Any]) -> None:
+    for key in ("test_only", "disputed_in", "proved", "red_tests"):
+        job.pop(key, None)
+
+
+def dispute_round(root: Path, job: dict[str, Any], report: Path, test_only: bool) -> None:
+    """After bump_round: remember where the DISPUTE lines are, and that only tests change (with the app as it is)."""
+    job["disputed_in"] = report.resolve().relative_to(root.resolve()).as_posix()
+    if test_only and not is_existing(job):
+        job["test_only"] = code_sha(root, job)
+
+
+def check_review_disputes(root: Path, job: dict[str, Any], review: Path) -> None:
+    """Every named test has a DISPUTE line, and in a round for tests only each has the bug to put back."""
+    named, lines = tasks.fix_tests(review)[0], tasks.disputes(review)
+    missing = [n for n in named if n.startswith("test_") and n not in lines]
+    if missing:
+        raise Refused(f"review.md needs a line 'DISPUTE: <test> - <the input and what it must check>' for {missing}")
+    if is_existing(job) or not tasks.only_tests(review):
+        return
+    broken, problem = read_breaks(root, job, lines)
+    if problem:
+        raise Refused(f"no code changes in this round, so the final check comes next: {problem}")
+    unbroken = [n for n, line in lines.items() if n not in {b["test"] for b in broken} and "no break:" not in line]
+    if unbroken:
+        raise Refused(f"breaks.json needs the bug that {unbroken} must notice, or '(no break: <why>)' in the DISPUTE "
+                      "line")
+
+
+def prove_tests(root: Path, job: dict[str, Any]) -> None:
+    """A test asked for by a review or the final check must be shown to notice its bug before it is locked."""
+    if "disputed_in" not in job or is_existing(job) or job.get("proved") == source_sha(root, job):
+        return
+    report = root / job["disputed_in"]
+    red = [n for n in tasks.fix_tests(report)[0] if n.startswith("test_")]
+    broken: list[dict[str, str]] = []
+    if job.get("test_only"):
+        broken, problem = read_breaks(root, job)
+        if problem:
+            raise Refused(problem)
+        broken = [b for b in broken if b["test"] in tasks.disputes(report)]
+    problems = prove(root, job, red, broken) if red or broken else []
+    if problems:
+        raise Refused("a new test must notice its bug every time: " + "; ".join(problems))
+    job["proved"], job["red_tests"] = source_sha(root, job), red
+
+
 def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build",
                fix_in: list[str] | None = None) -> None:
+    forget_dispute(job)
     only_services(job, fix_in or [])
     tasks.add(root, job, round_dir(root, job) / tasks.REPORTS[frm], fix_in or [])
     job["groups"] = {}
@@ -758,6 +808,7 @@ def check_tests(root: Path, job: dict[str, Any]) -> None:
         job["red_phase"] = f"confirmed for Python tests (pytest exit {code}) at {now()}" + (
             "; UI and browser tests run from the first gate (the builders install the dependencies)"
             if any(s["type"] == "react" for s in svcs) else "")
+    prove_tests(root, job)
     job["test_count"] = len(names)
 
 
@@ -768,6 +819,8 @@ def lock_tests(root: Path, job: dict[str, Any]) -> None:
     set_baseline(root, job)
     job.pop("open_dispute", None)
     job.pop("dispute_decision", None)
+    job.pop("disputed_in", None)
+    job.pop("proved", None)
 
 
 # ---------------------------------------------------------------- early build
@@ -1041,6 +1094,8 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         check_tests(root, job)
         if "early_build" in job:
             to = take_early_build(root, job)
+        elif job.get("test_only"):
+            to = "gate"  # the app is as it was reviewed: there is nothing to build
         lock_tests(root, job)
 
     elif frm == "fix":
@@ -1130,7 +1185,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             gate_finished(root, job)
             tasks.tick(root, job)
             job["passed_at"], job["passed_round"] = now(), job["round"]
-            if job.get("repackage"):  # a container problem found after the review would repeat it
+            if job.get("test_only") == code_sha(root, job):
+                to = after_review(job)  # only proven tests changed, and cf-arbiter approved them
+            elif job.get("repackage"):  # a container problem found after the review would repeat it
                 to, job["review_next"] = "package", True
         elif to == "build":
             if gate != "GATE: FAIL":
@@ -1163,6 +1220,12 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         elif to == "build":
             if verdict != "VERDICT: CHANGES":
                 raise Refused("review -> build needs 'VERDICT: CHANGES'")
+            named, problem = tasks.fix_tests(review)
+            if problem:
+                raise Refused(problem)
+            if named:
+                raise Refused(f"the tests {named} come before the fix: advance to 'tests' (cf-arbiter, then the test "
+                              "writer)")
             job["repackage"] = containers_asked(job)  # the containers must hold the final code
             bump_round(root, job, frm, f"review requested changes in round {job['round']}",
                        fix_in=named_services(review, "FIX_IN"))
@@ -1171,15 +1234,21 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             text = review.read_text(encoding="utf-8") if review.exists() else ""
             if verdict != "VERDICT: CHANGES" or not re.search(r"^DISPUTE: ", text, re.MULTILINE):
                 raise Refused("review -> tests needs 'VERDICT: CHANGES' and a 'DISPUTE: <test> - <why>' line")
-            if too_many_disputes(dd, job):
+            named, problem = tasks.fix_tests(review)
+            if problem:
+                raise Refused(problem)
+            check_review_disputes(root, job, review)
+            if not named and too_many_disputes(dd, job):  # a test for a new bug is no dispute of an old test
                 job["stage"] = "needs-human"
                 log(job, frm, "needs-human", "test dispute limit reached")
                 return
-            job["repackage"] = containers_asked(job)
+            test_only = tasks.only_tests(review)
+            job["repackage"] = containers_asked(job) and not test_only
             job["open_dispute"] = True
             job.pop("dispute_decision", None)
-            bump_round(root, job, frm, f"review disputes a test in round {job['round']}", to="tests",
+            bump_round(root, job, frm, f"review asks for a test in round {job['round']}", to="tests",
                        fix_in=named_services(review, "FIX_IN"))
+            dispute_round(root, job, review, test_only)
             return
         elif to == "needs-human":  # builders can't fix a misread requirement; the user decides
             if verdict != "VERDICT: MISREAD":
@@ -1213,9 +1282,11 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if useless:
                 job["open_dispute"] = True
                 job.pop("dispute_decision", None)
-            job["repackage"] = containers_asked(job)
-            bump_round(root, job, frm, f"final check failed in round {job['round']}", to=to,
-                       fix_in=named_services(report, "FAILED_IN"))
+            failed_in = named_services(report, "FAILED_IN")
+            job["repackage"] = containers_asked(job) and not (useless and not failed_in)
+            bump_round(root, job, frm, f"final check failed in round {job['round']}", to=to, fix_in=failed_in)
+            if useless:
+                dispute_round(root, job, report, not failed_in)
             return
 
     elif frm == "package":
@@ -1742,12 +1813,8 @@ def arbiter_step(root: Path, job: dict[str, Any], header: str) -> dict[str, Any]
                 f"right. Write {arb} with 'DECISION: APPROVED|REJECTED|TO-USER', 'SUBJECT: change' and "
                 f"'TESTS_SHA: {tests_sha(root, job)}'.")
     else:
-        n = job["round"] - 1
-        while n > 1 and not round_dir(root, job, n).is_dir():  # the round limit and a resume leave empty rounds
-            n -= 1
-        last = round_dir(root, job, n)
-        named = [p for p in (last / "review.md", last / "final.md") if header_value(p, "DISPUTE")]
-        where = f"the DISPUTE lines in {named[0]}" if named else f"the build-*.md files in {dd}"
+        where = (f"the DISPUTE lines in {root / job['disputed_in']}" if "disputed_in" in job
+                 else f"the build-*.md files in {dd}")
         what = (f"A test is disputed (DISPUTE): read {where}. Decide whether the test is wrong. Write {arb} with "
                 "'DECISION: APPROVED|REJECTED|TO-USER' and 'SUBJECT: dispute'; when approved, describe the exact "
                 "test change for cf-test-writer.")
@@ -1859,7 +1926,12 @@ def cmd_next(args: argparse.Namespace) -> None:
     arb = round_dir(root, job) / ARBITER
     if stage == "tests" and job.get("dispute_decision") == "approved":
         ctx.append(f"cf-arbiter approved a test change for a dispute: apply exactly the change {arb} describes, "
-                   "then set tests.md to STATUS: READY.")
+                   "then set tests.md to STATUS: READY."
+                   + (f" The check runs each new or changed test {CONFIG['proof_runs']} times against its bug: it must "
+                      "fail every time." if "disputed_in" in job else ""))
+    if stage in ("build", "fix") and job.get("red_tests"):
+        ctx.append(f"These tests were just shown to fail on this code: {', '.join(job['red_tests'])}. Run them until "
+                   "they pass, the slow ones too (the gate leaves those out).")
     if stage == "build" and arbiter_headers(root, job)["SUBJECT"] == "dispute":
         ctx.append(f"cf-arbiter ruled on a test dispute in {arb}: read it. Fix the code, never the tests.")
     prompt = header + (" " + " ".join(ctx) if ctx else "")
@@ -1934,6 +2006,7 @@ def start_cycle(job: dict[str, Any]) -> None:
     job["round_base"] = job["cycle_round"] = job["round"]
     job["round"] += 1
     job["cycle_at"] = now()
+    forget_dispute(job)
     for key in ("failed_gate", "build_services", "user_note"):
         job.pop(key, None)
 
@@ -2262,6 +2335,8 @@ def cmd_resume(args: argparse.Namespace) -> None:
     job["user_note"] = str(dst)
     only_services(job, [])  # the decision may concern any of them
     job["groups"] = {}
+    if args.stage != "tests":
+        forget_dispute(job)
     job["stage"] = build_stage(job) if args.stage == "build" else args.stage
     log(job, "needs-human", job["stage"], f"human note {dst.name}")
     save(root, job)
@@ -2290,6 +2365,8 @@ def cmd_check_tests(args: argparse.Namespace) -> None:
         print(f"{job['id']}: the {args.half} tests are ready; the other half is still being written")
         return
     check_tests(root, job)
+    if "proved" in job:  # so that 'advance' doesn't prove the same files again
+        save(root, {**load(root, args.job), "proved": job["proved"], "red_tests": job["red_tests"]})
     print(f"{job['id']}: the tests are ready ({job['test_count']} Python tests)")
 
 
@@ -2319,6 +2396,7 @@ def cmd_reject_tests(args: argparse.Namespace) -> None:
         print(f"{job['id']}: test change rejected by {who}; put back {put_back}")
     else:
         job.pop("open_dispute", None)
+        forget_dispute(job)
         job["stage"] = build_stage(job)
         log(job, "tests", job["stage"], f"test dispute rejected by {who}; the builders fix the code")
         print(f"{job['id']}: test dispute rejected by {who}; back to build")

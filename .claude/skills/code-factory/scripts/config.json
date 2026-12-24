@@ -143,6 +143,7 @@
   "pytest_timeout_seconds": 120,
   "slow_test_seconds": 1,
   "max_breaks": 8,
+  "proof_runs": 3,
   "load_check_seconds": 5,
   "step_timeout_seconds": 600,
   "smoke_timeout_seconds": 20,

@@ -50,6 +50,8 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -590,6 +592,71 @@ def load_step(svc: dict[str, str], port: int, target: dict[str, Any]) -> Step:
             f"errors: {seen}; fails on any error, or below half the agreed rate")
 
 
+@contextmanager
+def app_copy(d: Path) -> Iterator[Path]:
+    """A copy of a service folder, to break."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        for p in walk_files(d):
+            (Path(tmp) / p.relative_to(d)).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, Path(tmp) / p.relative_to(d))
+        yield Path(tmp)
+
+
+@contextmanager
+def broken_copy(root: Path, d: Path, tmp: Path, b: dict[str, str]) -> Iterator[None]:
+    """Remove one protection from the copy, and put it back."""
+    path = tmp / (root / b["file"]).resolve().relative_to(d.resolve())
+    good = path.read_bytes()
+    path.write_text(good.decode("utf-8").replace("\r\n", "\n").replace(b["old"], b["new"]), encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_bytes(good)
+
+
+def run_ids(d: Path, tmp: Path, ids: list[str]) -> tuple[int, str]:
+    return run([tool("uv"), "run", "--quiet", "--no-sync", "--project", str(d), "python", "-m", "pytest", "-q",
+                "--tb=line", "-p", "no:cacheprovider", *ids], tmp, CONFIG["pytest_timeout_seconds"])
+
+
+def misses(d: Path, tmp: Path, ids: list[str]) -> str:
+    """Why these tests don't prove a bug that is in the copy: they must fail every time. '' when they do."""
+    for k in range(1, CONFIG["proof_runs"] + 1):
+        code, out = run_ids(d, tmp, ids)
+        if code == 0:
+            return f"passed with the bug in the code (run {k} of {CONFIG['proof_runs']})"
+        if code != 124 and not (code == 1 and re.search(r"\d+ failed", out)):  # 124: it hung, so it noticed
+            return f"could not run, which proves nothing:\n{tail(out, 15)}"
+    return ""
+
+
+def prove(root: Path, job: dict[str, Any], red: list[str], broken: list[dict[str, str]]) -> list[str]:
+    """A new or changed test must notice its bug every time. red: tests of a bug that is still in the code.
+    broken: the code is right, so the bug is put back in a copy. Returns what is not proven."""
+    problems: list[str] = []
+    for svc in services(job):
+        d = svc_dir(root, job, svc)
+        ids = {n: i for n in [*red, *(b["test"] for b in broken)] if (i := test_ids(root, job, svc, n))}
+        mine = [b for b in broken if owner(root, job, root / b["file"]) == svc["name"] and b["test"] in ids]
+        if svc["type"] != "python" or not ids:
+            continue
+        code, out = run([tool("uv"), "sync", "--quiet"], d)
+        if code != 0:
+            return [f"`uv sync` failed in {svc['name']}:\n{tail(out, 15)}"]
+        with app_copy(d) as tmp:
+            problems += [f"{n} {why}" for n in red if n in ids and (why := misses(d, tmp, ids[n]))]
+            for b in mine:
+                code, out = run_ids(d, tmp, ids[b["test"]])
+                if code != 0:
+                    problems.append(f"{b['test']} fails on the correct code:\n{tail(out, 15)}")
+                    continue
+                with broken_copy(root, d, tmp, b):
+                    why = misses(d, tmp, ids[b["test"]])
+                if why:
+                    problems.append(f"{b['test']} {why}; the bug: {b['file']}: {b['old']!r} -> {b['new']!r}")
+    return problems
+
+
 def break_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[Step]:
     """Remove one protection at a time from a copy of the finished app and run only the test that must notice."""
     broken, problem = read_breaks(root, job)
@@ -599,24 +666,15 @@ def break_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[St
     mine = [b for b in broken if owner(root, job, root / b["file"]) == svc["name"]]
     if not mine:
         return []
-    pytest = [tool("uv"), "run", "--quiet", "--no-sync", "--project", str(d), "python", "-m", "pytest", "-q",
-              "--tb=line", "-p", "no:cacheprovider"]
     steps: list[Step] = []
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        for p in walk_files(d):
-            (Path(tmp) / p.relative_to(d)).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(p, Path(tmp) / p.relative_to(d))
+    with app_copy(d) as tmp:
         ids = sorted({i for b in mine for i in test_ids(root, job, svc, b["test"])})
-        code, out = run([*pytest, *ids], Path(tmp), CONFIG["pytest_timeout_seconds"])
+        code, out = run_ids(d, tmp, ids)
         if code != 0:  # then a failure below would prove nothing
             return [(f"{svc['name']}: tests of breaks.json in an unchanged copy", False, out)]
         for b in mine:
-            path = Path(tmp) / (root / b["file"]).resolve().relative_to(d)
-            good = path.read_bytes()
-            path.write_text(good.decode("utf-8").replace("\r\n", "\n").replace(b["old"], b["new"]), encoding="utf-8")
-            code, out = run([*pytest, *test_ids(root, job, svc, b["test"])], Path(tmp),
-                            CONFIG["pytest_timeout_seconds"])
-            path.write_bytes(good)
+            with broken_copy(root, d, tmp, b):
+                code, out = run_ids(d, tmp, test_ids(root, job, svc, b["test"]))
             # 1: the test failed, and 124: it hung, so the bug was noticed. Any other code: the app didn't load,
             # which says nothing about the test, and no builder can fix it: report it and go on.
             note = "" if code in (0, 1, 124) else " (proves nothing: the app no longer loads)"

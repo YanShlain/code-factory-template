@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -304,10 +305,19 @@ def test_ids(root: Path, job: dict[str, Any], svc: dict[str, str], name: str) ->
     return out
 
 
-def read_breaks(root: Path, job: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
+def code_sha(root: Path, job: dict[str, Any]) -> str:
+    """Hash of the app without its tests."""
+    tests = {p.resolve() for p in test_files(root, job)}
+    return manifest_sha(manifest(root, [p for p in code_files(root, job) if p.resolve() not in tests]))
+
+
+def read_breaks(root: Path, job: dict[str, Any], new_tests: Collection[str] = ()) -> tuple[list[dict[str, str]], str]:
     """The reviewer's rounds/N/breaks.json: protections to remove from a copy of the app, each with the test
-    that must notice. Returns the list and why it can't be used ('' when it can)."""
-    path = round_dir(root, job) / "breaks.json"
+    that must notice. Returns the list and why it can't be used ('' when it can). new_tests may not exist yet."""
+    n = job["round"]
+    while job.get("test_only") and n > 1 and not (round_dir(root, job, n) / "breaks.json").exists():
+        n -= 1  # a round for tests only has no review: the last one's list still fits the code
+    path = round_dir(root, job, n) / "breaks.json"
     if not path.exists():
         return [], f"{path} is missing: the reviewer lists protections to break on purpose"
     try:
@@ -333,7 +343,7 @@ def read_breaks(root: Path, job: dict[str, Any]) -> tuple[list[dict[str, str]], 
             ast.parse(text.replace(b["old"], b["new"]))
         except SyntaxError as e:
             return [], f"breaks.json: {b['file']} no longer parses with {b['new']!r}: {e}"
-        if not test_ids(root, job, svc, b["test"]):
+        if b["test"] not in new_tests and not test_ids(root, job, svc, b["test"]):
             return [], f"breaks.json: '{svc['name']}' has no test named '{b['test']}'"
     return data, ""
 

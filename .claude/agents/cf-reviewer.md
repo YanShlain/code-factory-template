@@ -84,12 +84,23 @@ time, so name the files exactly:
 
 ```
 ## Tasks
-- [ ] <area, e.g. storage> | <every file the fix changes, comma-separated> | <what to change, with path:line>
+- [ ] <area, e.g. storage> | <every file the fix changes, comma-separated> | <what to change, with path:line> | test: <name>
 ```
 
-**A bug that no test caught needs its test in the same round.** Add a line `DISPUTE: <test to extend, or a new name> -
-<the exact input and what it must check>` for it next to the task. The arbiter and the test writer then run before the
-builder. Without it, your next review has to ask for the test and costs another round.
+**Every bug names the test that notices it** (job.py refuses a task without `test:`). It is an existing test to extend
+or a new name. Add a line `DISPUTE: <that name> - <the exact input and what it must check>` too. The arbiter and the
+test writer then run before the builder, and job.py runs the test 3 times on the code as it is now: it must fail every
+time. So for a bug that shows only sometimes (timing, a race), describe a test that repeats the attempt until a miss
+is practically impossible. When the behaviour stays the same (a name, dead code, a comment), write
+`test: none, <why>`.
+
+**Only tests have to change?** Then write one line `- none` under `## Tasks`, the `DISPUTE:` lines, and
+`breaks.json` as for a PASS (see "Break it on purpose"), with an entry for each disputed test: the bug to put back. No
+builder and no review follow: job.py checks that the test passes on the code and fails 3 of 3 times with the bug, and
+the final check comes next. So finish the review completely. A test change without a bug to put back (a tag, a check
+that asks too much) needs `(no break: <why>)` in its DISPUTE line. Never leave a gap out of your review because the
+final check would fail on it: a protection that no test notices is a DISPUTE.
+
 A sentence in design.md that a fix makes untrue is no reason for CHANGES: name it under `## Nits`, or in a task of its
 own with only that file. The explainer corrects it at the report.
 
@@ -140,7 +151,7 @@ missing server-side validation, wrong protocol semantics, an SLA miss, test gami
 code or bloat, or code an interviewer would mark down. For each, say exactly what to change.
 Style preferences go under `## Nits` and don't block.
 
-## Break it on purpose (new projects, with `VERDICT: PASS`)
+## Break it on purpose (new projects, with `VERDICT: PASS`, or when only tests have to change)
 
 Tests are only worth something if they fail when the code is wrong. Write `<job folder>/rounds/<N>/breaks.json`: a
 list of 3 to 8 small changes that each remove one protection from the code, with the test that must notice. After

@@ -39,16 +39,54 @@ def independent(tasks: list[Task], most: int) -> list[list[Task]]:
                   key=lambda g: order.index(g[0]["id"]))
 
 
-def found(report: Path, fix_in: list[str]) -> list[Task]:
-    """The tasks in a report: the reviewer's '- [ ] area | files | what' lines, else one per service."""
+def tasks_section(report: Path) -> str:
     text = report.read_text(encoding="utf-8") if report.exists() else ""
-    listed = re.search(r"^## Tasks[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    rows = [[c.strip() for c in ln.split("|", 2)]
-            for ln in re.findall(r"^- \[ \] (.+)$", listed.group(1) if listed else "", re.M)]
-    out = [{"area": r[0], "files": [f for f in (x.strip(" `") for x in r[1].split(",")) if f], "what": r[2]}
-           for r in rows if len(r) == 3]
+    m = re.search(r"^## Tasks[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def listed(report: Path) -> list[Task]:
+    """The reviewer's '- [ ] area | files | what' lines."""
+    rows = [[c.strip() for c in ln.split("|", 2)] for ln in re.findall(r"^- \[ \] (.+)$", tasks_section(report), re.M)]
+    return [{"area": r[0], "files": [f for f in (x.strip(" `") for x in r[1].split(",")) if f], "what": r[2]}
+            for r in rows if len(r) == 3]
+
+
+def disputes(report: Path) -> dict[str, str]:
+    """The tests that a report's DISPUTE lines name, each with its line."""
+    text = report.read_text(encoding="utf-8") if report.exists() else ""
+    return {m[1]: m[0] for m in re.finditer(r"^DISPUTE: *`?([^\s`]+).*$", text, re.M)}
+
+
+def fix_tests(report: Path) -> tuple[list[str], str]:
+    """The tests that the reviewer's code tasks name ('... | test: <name>'), and what is wrong with a task."""
+    out: list[str] = []
+    for t in listed(report):
+        if for_docs(t):
+            continue
+        m = re.search(r"\| *test: *(.+)$", t["what"])
+        if m is None or re.fullmatch(r"none\W*", m[1]):
+            return [], (f"a task in {report.name} must end with '| test: <name of the test that notices it>' or "
+                        f"'| test: none, <why>': {t['what']}")
+        if not re.match(r"none\b", m[1]):
+            out += re.findall(r"\btest_\w+", m[1]) or [m[1].strip(" `")]
+    return out, ""
+
+
+def only_tests(report: Path) -> bool:
+    """The review says outright that no code has to change: '- none' under ## Tasks, or only document tasks."""
+    todo = listed(report)
+    return all(for_docs(t) for t in todo) if todo else bool(re.match(r"\s*- none\b", tasks_section(report)))
+
+
+def found(report: Path, fix_in: list[str]) -> list[Task]:
+    """The tasks in a report: the ones the reviewer listed, else one per service."""
+    out = listed(report)
     if out:
         return out
+    if only_tests(report):
+        return [{"area": "tests", "files": [], "what": line} for line in disputes(report).values()]
+    text = report.read_text(encoding="utf-8") if report.exists() else ""
     failed = re.findall(r"^- \[ \] (.+)$", text, re.M)
     for name in fix_in or ["app"]:
         mine = [f.removeprefix(f"{name}: ") for f in failed if f.startswith(f"{name}: ") or not fix_in]

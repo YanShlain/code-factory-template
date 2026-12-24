@@ -20,6 +20,9 @@ the round N, what changed (test files, or a DISPUTE) and where the baseline copi
    no copy; a removed file has no current version). For a DISPUTE, read the disputed test and the
    DISPUTE lines. One in `final.md` means that the test still passed after its protection was removed from the
    code: approve a stricter test, unless that change does not break what the `FM-n` or `FR-n` asks for.
+   A DISPUTE next to a task in `review.md` asks for a test of a bug that no test caught: approve it when the spec
+   asks for that behaviour. Make the change exact: input, repeats and what is checked. job.py then runs the test 3
+   times against the bug, and it must fail every time.
 3. Only then read the reason given for the change (the DISPUTE line, the build file, the commit).
    Don't let it steer you: judge the test against the spec.
 

@@ -145,7 +145,7 @@ def ws(tmp_path: Path) -> Path:
 
 
 def review(root: Path, *tasks: str) -> list[dict[str, Any]]:
-    write(root, "docs/j/rounds/1/review.md", REVIEW + "".join(f"- [ ] {t}\n" for t in tasks))
+    write(root, "docs/j/rounds/1/review.md", REVIEW + "".join(f"- [ ] {t} | test: none, x\n" for t in tasks))
     ok(run(root, "advance", "j", "build"))
     agents: list[dict[str, Any]] = next_action(root)["agents"]
     return agents

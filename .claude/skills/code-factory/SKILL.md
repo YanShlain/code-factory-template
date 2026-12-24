@@ -236,7 +236,7 @@ spec → tests and code, and ends at `wait-approval`. Agent prompts are used exa
 | tests | `TESTS: ...`, and every early builder replied | `build` (sets the tests baseline: hash and a copy of every test file; checks the red phase; with an early build job.py goes on to `gate`, or to `needs-human` when a builder is BLOCKED) |
 | build | every builder `READY` | `gate` |
 | build | a builder `BLOCKED` with a DISPUTE | `tests` (cf-arbiter rules on it; if approved the test writer applies it, if rejected back to build) |
-| review | `VERDICT: CHANGES` with a `DISPUTE:` line (a test that can't fail or forces test-only code) | `tests` (new round; cf-arbiter rules on it, then the builders fix the rest of the review) |
+| review | `VERDICT: CHANGES` with a `DISPUTE:` line (a test for a bug that none caught, one that can't fail, or one that forces test-only code) | `tests` (new round: cf-arbiter, the test writer, then job.py runs the test 3 times against its bug; after that the builders fix the code. When the review says `- none` under `## Tasks`, only tests change: job.py goes from `tests` straight to `gate`, and from a passed gate to `final`) |
 | build | a builder `BLOCKED` without a dispute | `needs-human` |
 | review | `REVIEW: PASS ...` | the JSON's `on_pass`: `final` (needs breaks.json); in an existing repo `report`, or `done` for a `fix` |
 | final | exit 0 | the JSON's `on_pass`: `report`, or `done` for a `fix` |
@@ -244,7 +244,7 @@ spec → tests and code, and ends at `wait-approval`. Agent prompts are used exa
 | fix | `BUILD ...: BLOCKED` | `needs-human` (a fix that needs a requirement change is a followup) |
 | audit | `REVIEW: ...` | `done`, then show the numbered findings; the user picks which to `fix` |
 | docs | `REPORT: docs ...` | `done` |
-| review | `REVIEW: CHANGES ...` | `build` (next round). If a finding needs the user's decision, ask before you advance, so the builders start with the answer |
+| review | `REVIEW: CHANGES ...` without a `DISPUTE:` line | `build` (next round; refused when a task names a test or lacks `test:`). If a finding needs the user's decision, ask before you advance, so the builders start with the answer |
 | review | `REVIEW: MISREAD ...` | `needs-human`: show review.md's `## Independent check`. If the user agrees, record their correction with `followup`; if the requirements are as intended, `resume` at `build` with their answer |
 | report | `REPORT: written ...` | `done` |
 

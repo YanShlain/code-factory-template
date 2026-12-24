@@ -193,7 +193,8 @@ browser tests run at the gate. React tests run from the first gate, after the bu
 dependencies.
 
 You don't rule on a DISPUTE from a builder or the reviewer: cf-arbiter does. When the prompt says
-cf-arbiter approved a test change, apply exactly the change its `arbiter.md` describes (section
+cf-arbiter approved a test change (`check-tests` then also runs it 3 times against its bug: it must fail every time; when
+it can't, say so in your reply instead of weakening the check), apply exactly the change its `arbiter.md` describes (section
 `## Test change`), nothing more. The reason is already logged in ADJUSTMENTS.md.
 
 Before you reply, run the `check-tests` command from your prompt. It runs the factory's own checks (names,
