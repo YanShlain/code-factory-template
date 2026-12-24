@@ -18,17 +18,20 @@
 | Phase | What you do | What to show |
 |---|---|---|
 | Brief | `/code-factory <brief>` or a path to the brief file | |
-| Requirement discovery | Ask the interviewer the numbered functional questions, then show the non-functional table and ask them to confirm or correct it; reply with their answers ("defaults" accepts all defaults) | `docs/<job>/requirements.md` |
+| Requirement discovery | Ask the interviewer the numbered functional questions, then show the non-functional table and ask them to confirm or correct it; reply with their answers ("defaults" accepts all defaults, except a choice that overrides the brief: answer that one yourself). Check the test limits row | `docs/<job>/requirements.md` |
 | Plan | Read `plan.md` aloud, including `## Skipped`: every skip needs the interviewer's OK; approve it or ask for changes | `plan.md` |
 | Spec and tests | Explain the design while the agents work | `design.md`, `workplan.md`, `briefing.md`, `AGENTS.md` |
 | Build and gate | Watch the board; read the gate results | `rounds/N/checks.md`, browser screenshots |
 | Review | Walk through "Critical logic to audit" in the code yourself | `rounds/N/review.md` |
+| Final check | Read the measured speed and the bugs the tests caught | `rounds/N/final.md` |
 | Changes | A new requirement: `/code-factory followup <change>`. Your own code fix: `/code-factory regate` | |
 | Containers | Runs by itself when the requirements ask for containers; otherwise `/code-factory package` | `rounds/N/package.md` |
 | Deep dive | Answer from the walkthrough | `walkthrough.md` |
 
 Time savers:
 - Answer intake's questions in one reply; say "defaults" for the ones the interviewer leaves open.
+- The factory drafts from its recommended answers while you talk. Take the time you need for the questions: a different
+  answer only redoes the parts it touches.
 - Ask for design decisions early; a question raised after the build starts costs a full round.
 - Keep the app small. Extras go under "out of scope" in the plan; anything production would have
   but this build leaves out goes under "Skipped", with the interviewer's OK.

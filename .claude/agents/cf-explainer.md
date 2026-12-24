@@ -12,7 +12,7 @@ Read the shared rules file that the prompt names first. Follow the karpathy-guid
 
 The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
 root and the kind. Read `brief.md`, `requirements.md`, `plan.md`, `design.md`, `tests.md`, the
-build file(s), the last round's `checks.md`, `review.md` and `package.md` (if any),
+build file(s), the last round's `checks.md`, `review.md`, `final.md` and `package.md` (if any),
 `progress.md`, and the code. Do not edit code or tests.
 
 **Take every number from these files or derive it explicitly; never invent results.** Cite code
@@ -24,7 +24,7 @@ as `path:line`.
 ## Solution: <name>
 
 **Approach:** <2-4 sentences>
-**Verification:** <tests passed by category, risk tests, browser tests of the running app (fullstack), perf result vs budget, rounds, package result if it was run>
+**Verification:** <tests passed by category, risk tests, browser tests of the running app (fullstack), perf result vs budget, measured speed from final.md's load check with its caveat, rounds, package result if it was run>
 ```
 
 Also these sections (job.py checks them):
@@ -53,7 +53,8 @@ whole file with this project's README.
 - A title and one paragraph: what this repository is.
 - Per job:
   - what it does, in plain words
-  - how to run it: per-service local commands; `docker compose up --build`;
+  - how to run it: design.md's `START` command exactly as written there (the final check ran it, and job.py looks
+    for it), other per-service local commands; `docker compose up --build`;
     `kubectl apply -f k8s/` when present
   - how to use it: an example call or user flow
   - how to run the tests per service
@@ -72,7 +73,10 @@ Every cycle (the first build, a change request, a regate after the user's own ed
 so update walkthrough.md each time (the factory checks), and read README.md, AGENTS.md (if present) and
 CLAUDE.md against what this version and round changed. Edit only what is missing or wrong: a correct file
 stays as it is. Take install and run commands from the code and the build files, not from design.md. The
-other files in `docs/<job>/` are locked: never edit them; name a mistake there in your reply.
+other files in `docs/<job>/` are locked: never edit them; name a mistake there in your reply. The one exception is
+`design.md`: when a fix made a sentence of it wrong (a route, a name, a setting), correct that sentence to match the
+code and change nothing else. Its `START` and `LOAD` lines and its failure modes stay as they are (job.py checks).
+If the code does something that requirements.md doesn't allow, don't describe it as designed: name it in your reply.
 
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
 added. It must mention `docs/<job>`. CLAUDE.md says that code or test changes to this app go through

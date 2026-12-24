@@ -305,13 +305,13 @@ const COLUMNS = [
   { label: 'Spec', who: 'cf-spec-writer', stages: ['spec', 'rescan'] },
   { label: 'Tests', who: 'cf-test-writer · baseline', stages: ['tests'] },
   { label: 'Build', who: 'builders · gate', stages: ['build', 'fix', 'gate'] },
-  { label: 'Review', who: 'cf-reviewer', stages: ['review', 'audit'] },
+  { label: 'Review', who: 'cf-reviewer', stages: ['review', 'audit', 'final'] },
   { label: 'Report', who: 'cf-explainer · docs', stages: ['report', 'docs'] },
   { label: 'Needs human', who: 'you', stages: ['needs-human'], cls: 'human' },
   { label: 'Done', who: 'done · package (optional) · rejected', stages: ['done', 'package', 'rejected'], cls: 'merged-col' },
 ]
 const STAGES = new Set(COLUMNS.flatMap((c) => c.stages))
-const LIVE = new Set(['intake', 'spec', 'rescan', 'tests', 'build', 'fix', 'gate', 'review', 'audit', 'package', 'report', 'docs'])
+const LIVE = new Set(['intake', 'spec', 'rescan', 'tests', 'build', 'fix', 'gate', 'review', 'audit', 'final', 'package', 'report', 'docs'])
 const ENDED = new Set(['done', 'rejected', 'needs-human', 'needs-info', 'approve-plan'])
 const STALL_MIN = 10 // a running stage longer than this gets a "stalled?" flag
 
@@ -567,7 +567,7 @@ const urlFor = (job, f) => f.startsWith('code/')
   : `${DOCS}${encodeURIComponent(job.id)}/${f}`
 
 const ORDER = ['progress.md', 'walkthrough.md', 'timeline', 'brief.md', 'requirements.md', 'plan.md',
-  'design.md', 'workplan.md', 'briefing.md', 'tests.md', 'build.md', 'decision.md']
+  'design.md', 'workplan.md', 'briefing.md', 'tests.md', 'TASKS.md', 'build.md', 'decision.md']
 const ROUND_ORDER = ['checks', 'review', 'package']
 
 function fileRank(path) {

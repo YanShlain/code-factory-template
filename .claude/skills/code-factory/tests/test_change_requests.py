@@ -102,7 +102,9 @@ def test_risk_design_without_a_changes_section_is_refused(ws: Path) -> None:
 
 
 REQ = ("DECISION: ACCEPT\nTITLE: j\nKIND: backend\nDIFFICULTY: hard\nDOMAIN: cli\nSERVICES: api:python\n"
-       "STORAGE: none\nDEPLOY: local\n{size}\n## Brief trace\n| Brief | By |\n|---|---|\n| greet | FR-1 |\n\n"
+       "STORAGE: none\nDEPLOY: local\n"
+       "TEST_LIMITS: 50 tests, 60 seconds, load check yes\n{size}\n"
+       "## Brief trace\n| Brief | By |\n|---|---|\n| greet | FR-1 |\n\n"
        "## Requirements\n### Functional\n- FR-1: greets\n  - Works when: a\n  - Fails safely when: b\n"
        "  - Edge cases: c\n\n{changes}\n")
 

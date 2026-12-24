@@ -109,6 +109,17 @@ def test_risk_builders_are_told_what_the_user_decided(ws: Path) -> None:
     assert report("checks.md") in text  # round 2 has no reports: the last failed one still counts
 
 
+def test_risk_the_arbiter_finds_the_dispute_after_the_round_limit(ws: Path) -> None:
+    write(ws, "docs/j/rounds/3/review.md", "VERDICT: CHANGES\nFIX_IN: api\nDISPUTE: test_x - too weak\n" + REVIEW)
+    set_job(ws, stage="review", round=3)
+    ok(run(ws, "advance", "j", "tests"))
+    assert load(ws)["stage"] == "needs-human"
+    ok(run(ws, "resume", "j", "tests", "--file", str(ws / "factory/note.txt")))
+    out = next_action(ws)
+    assert out["subagent_type"] == "cf-arbiter"
+    assert str(Path("rounds/3/review.md")) in out["prompt"]  # round 4 has no reports
+
+
 def test_example_only_failed_reports_are_sent_to_the_builders(ws: Path) -> None:
     write(ws, "docs/j/rounds/1/checks.md", "GATE: PASS\n")
     write(ws, "docs/j/rounds/1/review.md", "VERDICT: PASS\n## Nits\n")
@@ -138,7 +149,7 @@ def test_example_containers_are_checked_before_the_review(ws: Path) -> None:
     write(ws, "docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
     refused(run(ws, "advance", "j", "done"), "review")
     ok(run(ws, "advance", "j", "review"))
-    assert next_action(ws)["on_pass"] == "report"
+    assert next_action(ws)["on_pass"] == "final"
 
 
 def test_example_fixed_containers_are_checked_again_before_the_review(ws: Path) -> None:

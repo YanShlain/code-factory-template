@@ -17,8 +17,14 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
 
 ## Rules
 
-- **Black-box tests only.** Cover every edge case, with as many tests as that needs, but a test may
-  change only:
+- **Never build the app, or a part or a copy of it, to try your tests on.** Not in a temporary folder either. The
+  builders write the code at the same time as you, your tests meet it at the gate, and after the review the
+  factory breaks the finished app on purpose to see that the tests notice. Check your tests by reading them, with
+  ruff and with the red phase, once. A wrong test costs one dispute; a throwaway app cost half of this stage.
+- **Stay within TEST_LIMITS** in requirements.md: the most test functions and the longest time for all of them.
+  Requirements and failure modes come first; then the edge cases with the worst consequences. Put similar inputs
+  in one parametrized test. List what you left out in `tests.md` under `## Not tested`.
+- **Black-box tests only.** A test may change only:
   - the **input** (request, body, headers, CLI arguments)
   - the **system configuration** (config file, environment variables, limits)
   - the **responses of external services** (a fake upstream or stub: errors, slow answers, odd data)
@@ -48,7 +54,8 @@ Python test name prefixes (the factory checks that each required one exists):
 - `test_example_*`: every Example scenario, with Given/When/Then comments. For a backend job these go
   through the external interface and also check status codes, headers and error bodies.
 - `test_edge_*`: every Boundary and Trap scenario.
-- `test_perf_*` (only when an NFR has a performance number; otherwise write none): inputs at the agreed maximum, built outside the timed region, asserting the
+- `test_perf_*`: in a new project write none, because the final check sends design.md's `LOAD` to the running app.
+  In an existing repo, only when an NFR has a performance number: inputs at the agreed maximum, built outside the timed region, asserting the
   design's budget. Time only the app's own work: one in-process client created once and reused,
   a warm-up first, then time just the calls (never create apps, clients or threads inside the
   timed region). Measure once per module and share the result between tests that need it. A
@@ -70,6 +77,26 @@ Python test name prefixes (the factory checks that each required one exists):
   - protocol or caching semantics: assert the exact status code and headers the requirement
     depends on
   - missing or expired data: the documented status
+
+## Two test writers (prompt says `HALF: happy` or `HALF: negative`)
+
+In a new project's first version, another test writer works next to you. Never write or edit the other half's files.
+- `happy`: `test_example_*` (and `test_api_*`), `tests/conftest.py` with every fixture and tag of workplan.md's
+  `## Test fixtures`, the UI tests of successful actions, and `e2e/`. Write `conftest.py` first.
+- `negative`: `test_edge_*` and `test_risk_*`, in files of their own named after the area, ending in `_cases`
+  (`tests/test_limits_cases.py`; UI: `*.errors.test.tsx`). Use the fixtures from `## Test fixtures` by name; don't
+  wait for `conftest.py` and don't write it. A fixture only you need goes in your own test file.
+- Requirements: `happy` covers each `Works when`; `negative` covers `Fails safely when`, `Edge cases` and every `FM-n`.
+- Report to the file the prompt names, not to `tests.md`: `STATUS: READY`, the same content as `tests.md` below, and a
+  `## Map` section with your rows of the test map (`Requirement | Feature | Tests`). The factory joins both.
+- Run the `check-tests` command with `--half` as printed. When the other half is ready too, it checks everything
+  together: fix what is yours; if the problem is in the other half's file, say so in your reply.
+- Before `conftest.py` exists, your red phase may fail on a missing fixture. That is fine.
+
+## Draft update (prompt says `DRAFT UPDATE`)
+
+The tests were written from a draft of the design. Read `draft-changes.md` and the diff the prompt names. Change only
+the tests they touch, keep the rest, and update `tests.md` and the test map. Set tests.md to `STATUS: READY` again.
 
 ## Layout
 
@@ -99,15 +126,22 @@ Per service listed in requirements.md's SERVICES line:
 
 ## Time budget
 
-The whole suite must run in under 2 minutes on a laptop (the gate warns above that). The builders and
-the gate run it every round, so every second counts several times:
+The whole suite must run within the seconds in TEST_LIMITS. The builders and the gate run the fast tests every
+round, so every second counts several times:
+- tag every test that takes more than 1 second, its fixtures included, with `@pytest.mark.slow` next to its
+  feature tag, and register `slow` in `tests/conftest.py`: tests that start a real process, wait for a timeout,
+  retry or lease, send hundreds of requests, and every `test_perf_*`. They run once, after the review, and the
+  job isn't done until they pass. First see if a shorter setting makes the test fast instead
+- **A slow test is never the only one that sends an input.** Every input case (odd characters, line breaks,
+  sizes, wrong types, each endpoint that takes the value) is in a fast in-process test, also when a slow test
+  sends it for another reason. A bug that only a slow test sees is found after the review and costs a round.
+  `slow` is only for what needs a real process, real time or a real network
 - start expensive things once: share a running app, worker or warm child process across tests with
   session- or module-scoped fixtures, unless the test needs a fresh one (crash, kill, restart)
 - configure short timeouts, leases, poll intervals and backoffs for tests through the environment
   variables design.md defines; never wait out production values
 - wait on conditions with short polling, never with fixed sleeps
-- one test per behavior; put slow tests (real processes, perf) in their own file so a builder can
-  skip them while iterating
+- one test per behavior
 
 ## Feature tags
 
@@ -149,7 +183,8 @@ only for a new area, never one per version.
 
 ## Red phase
 
-Run the Python tests once. With no implementation they MUST fail (import or collection errors
+In a new project the builders work in another folder at the same time: don't look at their code. Run the Python
+tests once. With no implementation they MUST fail (import or collection errors
 count); the factory checks this again.
 `cd "<service folder>" && python -B -m pytest tests -q -p no:cacheprovider`
 

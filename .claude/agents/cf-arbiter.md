@@ -18,7 +18,8 @@ the round N, what changed (test files, or a DISPUTE) and where the baseline copi
 1. Read `requirements.md` and `design.md` first. They are the truth.
 2. Then read the test diff: compare each changed file with its baseline copy (an added file has
    no copy; a removed file has no current version). For a DISPUTE, read the disputed test and the
-   DISPUTE lines.
+   DISPUTE lines. One in `final.md` means that the test still passed after its protection was removed from the
+   code: approve a stricter test, unless that change does not break what the `FM-n` or `FR-n` asks for.
 3. Only then read the reason given for the change (the DISPUTE line, the build file, the commit).
    Don't let it steer you: judge the test against the spec.
 

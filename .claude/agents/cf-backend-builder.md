@@ -42,15 +42,53 @@ redirecting command output to `/tmp` or `$TEMP`.
 - While you work, run only the feature you work on: `pytest -m <feature>` (the tags are in
   `docs/TEST_MAP.md`), plus your `tmp_test_*.py`.
 - Run tests in the foreground with a timeout. Never start a run in the background and then poll it.
+- **Happy path first**: get the feature's `test_example_*` tests passing (`-k test_example`) before you look at the
+  edge cases and risks. The gate works the same way: when the happy path fails, it stops and reports only that.
 - Don't run the whole suite yourself. When you finish, your Stop hook runs the gate's checks for your
   service once and tells you what failed; the gate reuses that result when nothing changed since.
-- If one test alone takes much longer than its peers, say so in your build file (`## Slow tests`).
+- Tests tagged `slow` are left out until the final check. Run one only when you change the code it covers. When a
+  report names a failed slow test, run that test.
 - After a failed gate, review or container check, fix only what the reports your prompt names say about your
   service. If nothing there is yours, change nothing: write `STATUS: READY` and a line
   `NO CHANGE: <where the problem is>`. `STATUS: BLOCKED` stops the whole job, so use it only for a DISPUTE or
   when you can't continue. If every service is unchanged, the factory refuses the round.
   When a timing test fails, or passes with little margin, and your hot path is already minimal,
   the measurement is the problem: raise a DISPUTE naming what the test times, don't re-run.
+
+## Early build (prompt says `EARLY BUILD`)
+
+The acceptance tests are being written while you work, so there are none yet: design.md is your only source.
+- Write code only in the folder the prompt names. It stands for the workspace root: `app/main.py` of a service at
+  the root goes to `<that folder>/app/main.py`. Read the job's documents where they are. The factory copies your
+  code over when the tests are ready; a hook refuses writes elsewhere.
+- Follow names, status codes, error bodies and settings in design.md to the letter: the tests are written from the
+  same text. Where it leaves something open, pick the simplest reading and list it in your build file under
+  `## Open in the design`.
+- Before you finish, run lint and type checks on your code, start the service with design.md's `START` command
+  and call `/healthz` and each endpoint once. No Stop hook runs here.
+- Your first gate comes later. If a test fails there, you get the report and fix it as usual; that first time
+  doesn't count as a round.
+- **Part of a service (prompt says `Part:`)**: do only `### Task: <service>/<part>` and write only its files. The
+  other parts appear in the same folder while you work: don't edit them and don't wait for them. Code against the
+  interface files the prompt names (they are there, and nobody may change them) and check your part with a small
+  `tmp_test_<part>.py`. If `pyproject.toml` isn't there yet and isn't yours, run your checks with
+  `uv run --no-project --with <package>`.
+- **Draft update (prompt says `DRAFT UPDATE`)**: your folder already holds code written from a draft of the design.
+  Read `draft-changes.md` and the diff the prompt names, and change only what they touch. Don't start again.
+
+## Parallel fix (prompt says `PARALLEL FIX`)
+
+Other builders fix other tasks in this same folder right now. Your tasks share no file with theirs.
+- Do only the tasks the prompt names (they are in `TASKS.md`), and change only the files it lists, plus new files
+  they need. If a fix needs a file that another open task lists, leave that part, and say so in your report under
+  `## Left open`: after the gate one builder does the rest.
+- Check your work with the feature's tests, lint and types on your files. Something else may be broken for a
+  moment because another builder is in the middle of it: don't fix it. Your Stop hook skips the full check; the gate
+  runs it once for everybody.
+- Don't touch `ADJUSTMENTS.md`. Write one section in your report instead, and the factory copies it there:
+  `## Adjustment: <what changed, in a few words>` with the lines `- Change:`, `- Why needed:`,
+  `- Why not right the first time:`, `- Found when:` and `- Factory fix:`. When nothing had to change, write
+  `NO CHANGE: <why>` instead.
 
 ## Small fix (prompt says `FIX`)
 
@@ -71,10 +109,13 @@ acceptance tests of your service (cf-arbiter reviews the change before the gate)
 - Code in `app/`, ASGI app at `app.main:app`, `GET /healthz` returning 200.
 - The gate runs from the service folder: `uv sync`,
   `uv run ruff check --select E,F,W,B,UP,SIM --line-length 100 --extend-exclude .claude,factory .`,
-  `uv run mypy --strict app tests`, `uv run pytest tests -q --strict-markers`, then boots
+  `uv run mypy --strict app tests`, `uv run pytest tests -q --strict-markers -m "not slow"`, then boots
   `uv run uvicorn app.main:app`, calls `/healthz`, and fuzzes the API from `/openapi.json`
   (generated requests; any 5xx, or no answer within 2 s, fails). Turn bad input into the
   documented 4xx; never disable `/openapi.json`.
+- After the review, once: all tests with the slow ones, and design.md's `START` command in a clean copy (what a
+  fresh clone holds, with the port in `PORT`). So read the port from `PORT` with a default, commit every file the
+  app needs, and let the default settings start without a secret key.
 - Any extra test you need goes in `tests/tmp_test_*.py`: any kind, as many as you need. They are
   temporary: git-ignored, not run by the gate, and deleted when the job is done. Run one by its file
   name (`uv run pytest tests/tmp_test_x.py`). If one covers a case worth keeping, describe it in your

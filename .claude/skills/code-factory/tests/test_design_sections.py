@@ -32,10 +32,12 @@ def write_spec_job(root: Path, headings: list[str]) -> None:
            "difficulty": "easy", "layout": "new", "created": "2026-12-08T10:00:00", "history": [],
            "services": [{"name": "api", "type": "python", "path": "."}]}
     (root / "factory/jobs/j/job.json").write_text(json.dumps(job), encoding="utf-8")
-    (dd / "design.md").write_text("SPEC: j\n\n" + "\n\ntext\n\n".join(headings) + "\n", encoding="utf-8")
+    (dd / "design.md").write_text("SPEC: j\n\n" + "\n\ntext\n\n".join(headings) + "\nSTART api: uv run main.py\n",
+                                  encoding="utf-8")
     (dd / "briefing.md").write_text("briefing\n", encoding="utf-8")
     (dd / "workplan.md").write_text(
-        "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n",
+        "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n"
+        "## Test fixtures\n",
         encoding="utf-8")
     (root / "docs/DESIGN.md").write_text("# Design decisions and trade-offs\n\n- x\n  - Chosen: x\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("agents\n", encoding="utf-8")

@@ -3,7 +3,7 @@
 
 Every stage move is checked against evidence files written by the agents in docs/<job>/
 (requirements.md, plan.md, design.md, briefing.md, workplan.md, tests.md, build*.md, rounds/N/checks.md,
-rounds/N/review.md, rounds/N/package.md, walkthrough.md) and README.md / AGENTS.md / CLAUDE.md in
+rounds/N/review.md, rounds/N/final.md, rounds/N/package.md, walkthrough.md) and README.md / AGENTS.md / CLAUDE.md in
 the workspace root. If the evidence is missing or wrong, the move is refused (exit 3) and the
 orchestrator must not work around it.
 
@@ -12,7 +12,10 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
                                        existing project at the root is worked on in place)
   job.py next <job>                    JSON: what the orchestrator does next
   job.py advance <job> <stage>         move a job, checking evidence
-  job.py approve <job>                 approve-plan -> spec (only after the user approved)
+  job.py draft <job>                   while the user answers or approves: write design, tests and code from the
+                                       recommended answers in factory/draft/<job> (a new project's first version)
+  job.py approve <job> [--drop-draft]  approve-plan -> spec, or -> tests when a finished draft still fits (only
+                                       after the user approved)
   job.py answer <job> --file F         needs-info/approve-plan -> intake, with the user's reply
   job.py followup <job> --file F       change request on a finished job -> intake (new version)
   job.py rescan <job> [--file F]       bring the records up to date after outside work, then gate + review
@@ -24,7 +27,7 @@ Usage (run from the workspace root, i.e. the folder Claude Code is open in):
                                        checked before the review, by themselves)
   job.py resume <job> <stage> --file F needs-human -> build|tests|spec with a note
   job.py restore <job>                 put back approved docs that were changed after their lock
-  job.py check-tests <job>             what the end of the tests stage checks, without moving the job
+  job.py check-tests <job> [--half H]  what the end of the tests stage checks, without moving the job
   job.py approve-tests <job> [--user]  apply cf-arbiter's (or the user's) approval of a test change or dispute
   job.py reject-tests <job> [--user]   apply a rejection: put the baseline tests back, or a dispute -> build
   job.py precommit                     git pre-commit hook: refuse staged test changes not yet reviewed
@@ -53,6 +56,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import draft  # noqa: E402  (scripts folder on sys.path first)
+import tasks  # noqa: E402
 from common import (  # noqa: E402  (scripts folder on sys.path first)
     ADJUSTMENTS,
     CHECKS_FILE,
@@ -71,19 +76,23 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     forbidden_hits,
     header_value,
     is_existing,
+    is_test_file,
     items,
     kind_cfg,
+    load_target,
     lock_docs,
     manifest,
     missing_entry,
     owner,
     pick_python,
     python_tests,
+    read_breaks,
     round_dir,
     service_sha,
     services,
     sha256,
     source_sha,
+    start_command,
     state_dir,
     svc_dir,
     test_files,
@@ -92,6 +101,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     tmp_tests,
     trace_problems,
     walk_files,
+    workspace,
     write_baseline,
     write_file_list,
 )
@@ -106,7 +116,8 @@ TRANSITIONS: dict[str, set[str]] = {
     "tests": {"build"},
     "build": {"gate", "tests", "needs-human"},
     "gate": {"review", "build", "needs-human"},
-    "review": {"report", "done", "build", "tests", "needs-human"},  # done: only a 'fix', which has no report
+    "review": {"final", "report", "done", "build", "tests", "needs-human"},  # report, done: only without 'final'
+    "final": {"report", "done", "build", "tests"},  # done: only a 'fix', which has no report
     "report": {"done"},
     "done": set(),  # left only by the followup, regate and package commands
     "package": {"review", "done", "build"},  # before the review when DEPLOY asks for it, or on a done job
@@ -129,10 +140,10 @@ AGENT_FOR_STAGE = {
     "docs": ("cf-explainer", "report"),
 }
 
-LIVE_STAGES = {"intake", "spec", "rescan", "fix", "audit", "docs", "tests", "build", "gate", "review", "package",
-               "report"}
+LIVE_STAGES = {"intake", "spec", "rescan", "fix", "audit", "docs", "tests", "build", "gate", "review", "final",
+               "package", "report"}
 # After the tests stage, a change to the test files waits for cf-arbiter (and maybe the user).
-REVIEWED_STAGES = {"build", "gate", "review", "report", "done", "package", "audit", "docs"}
+REVIEWED_STAGES = {"build", "gate", "review", "final", "report", "done", "package", "audit", "docs"}
 # Tests may change here, and cf-arbiter reviews them when the stage ends; a commit still has to wait.
 OPEN_STAGES = {"rescan", "fix"}
 ARBITER = "arbiter.md"
@@ -235,9 +246,25 @@ def write_diff(root: Path, job: dict[str, Any]) -> Path | None:
     return out
 
 
-def build_files(root: Path, job: dict[str, Any]) -> list[Path]:
+def after_review(job: dict[str, Any]) -> str:
+    """Where a passed review goes. An existing repo's own commands already ran all its tests at the gate."""
+    return after_final(job) if is_existing(job) else "final"
+
+
+def after_final(job: dict[str, Any]) -> str:
+    return "done" if job.get("fix") else "report"
+
+
+def build_files(root: Path, job: dict[str, Any]) -> dict[Path, str]:
+    """The reports this build stage waits for, each with its service. Builders that fix independent tasks of one
+    service at the same time have a report each."""
     dd = docs_dir(root, job["id"])
-    return [dd / f"build-{s['name']}.md" for s in services(job)]
+    out: dict[Path, str] = {}
+    for s in services(job):
+        groups = job.get("groups", {}).get(s["name"], [])
+        names = [f"build-{s['name']}.r{job['round']}-{k}.md" for k in range(1, len(groups) + 1)]
+        out |= {dd / n: s["name"] for n in names or [f"build-{s['name']}.md"]}
+    return out
 
 
 def missing_headings(path: Path, headings: list[str]) -> list[str]:
@@ -276,13 +303,17 @@ def write_decision(dd: Path, reports: list[Path]) -> None:
 def bump_round(root: Path, job: dict[str, Any], frm: str, reason: str, to: str = "build",
                fix_in: list[str] | None = None) -> None:
     only_services(job, fix_in or [])
+    tasks.add(root, job, round_dir(root, job) / tasks.REPORTS[frm], fix_in or [])
+    job["groups"] = {}
+    if not job.get("fix"):
+        tasks.plan(root, job, CONFIG["max_parallel_fixes"])
     job["round"] += 1
     if job["round"] - job.get("round_base", 0) > CONFIG["max_rounds"]:  # counted since the last resume
         job["stage"] = "needs-human"
         log(job, frm, "needs-human", f"round limit {CONFIG['max_rounds']} reached: {reason}")
         last = round_dir(root, job, job["round"] - 1)
         found = [f"\n# Open findings: rounds/{last.name}/{p.name}\n\n{p.read_text(encoding='utf-8')}"
-                 for p in (last / "checks.md", last / "review.md", last / "package.md")
+                 for p in (last / "checks.md", last / "review.md", last / "final.md", last / "package.md")
                  if p.exists() and not first_line(p).endswith("PASS")]
         (docs_dir(root, job["id"]) / "decision.md").write_text(
             f"NEEDS-HUMAN\n\nRound limit ({CONFIG['max_rounds']}) reached. Last reason: {reason}\n" + "".join(found),
@@ -342,6 +373,15 @@ def parse_services(text: str, kind: str, root: Path, existing: bool) -> list[dic
     return out
 
 
+def check_layout(plan: Path, job: dict[str, Any]) -> None:
+    """The user approves plan.md, so it must not promise a folder that the factory won't use."""
+    name = services(job)[0]["name"]
+    text = plan.read_text(encoding="utf-8") if plan.exists() else ""  # a draft may start before there is one
+    if len(services(job)) == 1 and re.search(rf"(?<![\w/.-]){re.escape(name)}/", text):
+        raise Refused(f"plan.md puts the code in '{name}/', but a single service lives at the workspace root "
+                      "(app/, tests/): correct the plan")
+
+
 def check_storage(req: Path) -> str:
     """STORAGE header. A JSON file is allowed only if the user said yes to it in Clarifications."""
     storage = (header_value(req, "STORAGE") or CONFIG["storage"]["default"]).lower()
@@ -353,6 +393,18 @@ def check_storage(req: Path) -> str:
             raise Refused("STORAGE is json, but no Clarifications row about JSON storage has Source 'user'; "
                           "ask the user for permission first (NEEDS-INFO)")
     return storage
+
+
+TEST_LIMITS = re.compile(r"(\d+) tests, (\d+) seconds, load check (yes|no)$", re.I)
+
+
+def test_limits(req: Path) -> dict[str, Any]:
+    """What the user agreed to spend on tests, so that it isn't found out in the middle of the build."""
+    m = TEST_LIMITS.match(header_value(req, "TEST_LIMITS"))
+    if not m:
+        raise Refused("requirements.md needs 'TEST_LIMITS: <n> tests, <n> seconds, load check yes|no', as agreed "
+                      "with the user")
+    return {"tests": int(m.group(1)), "seconds": int(m.group(2)), "load": m.group(3).lower() == "yes"}
 
 
 def run_quiet(cmd: list[str], cwd: Path) -> tuple[int, str]:
@@ -466,7 +518,12 @@ def has_perf_target(req: Path) -> bool:
     return any(PERF_TOPIC.search(i) and PERF_NUMBER.search(i) for i in items(req, "NFR").values())
 
 
-PYTEST_MARKS = {"parametrize", "usefixtures", "filterwarnings", "skip", "skipif", "xfail", "asyncio", "anyio",
+def load_check_wanted(root: Path, job: dict[str, Any]) -> bool:
+    return bool(job.get("limits", {}).get("load", True)) and has_perf_target(docs_dir(root, job["id"])
+                                                                            / "requirements.md")
+
+
+PYTEST_MARKS = {"slow", "parametrize", "usefixtures", "filterwarnings", "skip", "skipif", "xfail", "asyncio", "anyio",
                 "timeout"}
 
 
@@ -499,6 +556,8 @@ def check_feature_tags(files: list[Path]) -> None:
     folders = {f for p in files for f in p.parents[:4]}
     registered = "\n".join(c.read_text(encoding="utf-8") for f in folders
                            for c in (f / "conftest.py", f / "pyproject.toml") if c.exists())
+    if any("mark.slow" in p.read_text(encoding="utf-8") for p in files):
+        used.add("slow")
     unknown = sorted(t for t in used if not re.search(rf"[\"']{t}\b", registered))
     if unknown:
         raise Refused(f"feature tags not registered in tests/conftest.py: {unknown}")
@@ -510,8 +569,127 @@ def _files_before_job(root: Path, job: dict[str, Any]) -> set[str]:
     return set(json.loads(p.read_text(encoding="utf-8"))["files"]) if p.exists() else set()
 
 
+# The first version's tests are written by two agents at the same time. Each has its own files, its own report
+# with a '## Map' table, and its own kinds of test.
+HALVES = {"happy": ("test_example_", "test_api_"), "negative": ("test_edge_", "test_risk_")}
+OTHER_FIXTURES = {  # defined by pytest or a plugin
+    "request", "tmp_path", "tmp_path_factory", "monkeypatch", "capsys", "capfd", "caplog", "recwarn", "pytestconfig",
+    "cache", "record_property", "self", "cls", "page", "context", "browser", "browser_name", "base_url", "new_context",
+    "playwright", "anyio_backend", "event_loop", "httpx_mock", "respx_mock", "mocker", "benchmark"}
+
+
+def half_report(root: Path, job: dict[str, Any], half: str) -> Path:
+    return docs_dir(root, job["id"]) / f"tests-{half}.md"
+
+
+def two_writers(job: dict[str, Any]) -> bool:
+    return "early_build" in job and job["version"] == 1 and not job.get("draft_update")
+
+
+def waiting_halves(root: Path, job: dict[str, Any]) -> list[str]:
+    """The test writers that have not reported yet; [''] is a single writer."""
+    if first_line(docs_dir(root, job["id"]) / "tests.md").startswith("STATUS: READY"):
+        return []
+    if not two_writers(job):
+        return [""]
+    return [h for h in HALVES if not first_line(half_report(root, job, h)).startswith("STATUS: READY")]
+
+
+def merge_halves(root: Path, job: dict[str, Any]) -> None:
+    """Both halves are ready: write tests.md and this job's section of the test map from them."""
+    reports = {h: half_report(root, job, h) for h in HALVES}
+    if not all(first_line(p).startswith("STATUS: READY") for p in reports.values()):
+        return
+    notes: list[str] = []
+    rows: dict[str, tuple[str, list[str]]] = {}
+    for half, p in reports.items():
+        text = p.read_text(encoding="utf-8").strip().split("\n", 1)[-1]
+        for key, feature, names in (r[:3] for r in table_rows(section(text, "## Map")) if len(r) >= 3):
+            old = rows.get(key, (feature, []))
+            rows[key] = (old[0], [*old[1], *[n.strip() for n in names.split(",") if n.strip() not in old[1]]])
+        rest = re.sub(r"^## Map\b.*?(?=^## |\Z)", "", text, flags=re.M | re.S).strip()
+        notes.append(f"# {'Happy path' if half == 'happy' else 'Edge cases and risks'}\n\n{rest}\n")
+    (docs_dir(root, job["id"]) / "tests.md").write_text("STATUS: READY\n\n" + "\n".join(notes), encoding="utf-8")
+
+    def order(key: str) -> tuple[str, int]:
+        kind, _, n = key.partition("-")
+        return kind, int(n) if n.isdigit() else 0
+    table = "\n".join([f"## {job['id']}", "", "| Requirement | Feature | Tests |", "|---|---|---|",
+                       *[f"| {k} | {rows[k][0]} | {', '.join(rows[k][1])} |" for k in sorted(rows, key=order)]]) + "\n"
+    path = root / str(CONFIG["test_map"])
+    text = path.read_text(encoding="utf-8") if path.exists() else "# Test map\n"
+    old_section = re.search(rf"^## {re.escape(job['id'])}[ \t]*$.*?(?=^## |\Z)", text, re.M | re.S)
+    path.write_text(text[:old_section.start()] + table + text[old_section.end():] if old_section
+                    else text.rstrip() + "\n\n" + table, encoding="utf-8")
+
+
+def check_half(root: Path, job: dict[str, Any], half: str) -> bool:
+    """What one of the two test writers must deliver. True: the other one is ready too, so check everything."""
+    report = half_report(root, job, half)
+    if not first_line(report).startswith("STATUS: READY"):
+        raise Refused(f"{report.name} must start with 'STATUS: READY'")
+    if not table_rows(section(report.read_text(encoding="utf-8"), "## Map")):
+        raise Refused(f"{report.name} needs '## Map' with the table Requirement | Feature | Tests")
+    want = [p for p in HALVES[half] if p in kind_cfg(job)["test_prefixes"]]
+    mine: list[Path] = []
+    names: list[str] = []
+    for p in test_files(root, job):
+        if p.suffix != ".py":
+            continue
+        try:
+            found = [t.name for t in python_tests(p) if t.name.startswith(HALVES[half])]
+        except SyntaxError:
+            continue  # the other writer may be in the middle of it
+        names += found
+        mine += [p] if found else []
+    missing = [w for w in want if not any(n.startswith(w) for n in names)]
+    if missing:
+        raise Refused(f"no tests named {missing}*")
+    check_feature_tags([p for p in mine if p not in e2e_files(root, job)])
+    ruff_tests(root, mine)
+    return not waiting_halves(root, job)
+
+
+def check_fixtures(files: list[Path]) -> None:
+    """Every fixture a test asks for exists. The two test writers agree on them only through workplan.md, and the
+    red phase can't show a missing one: it fails anyway."""
+    defined = set(OTHER_FIXTURES)
+    asked: dict[str, str] = {}
+    for p in files:
+        for f in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if not isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            marks = {ast.unparse(d.func if isinstance(d, ast.Call) else d).split(".")[-1]: d for d in f.decorator_list}
+            if "fixture" in marks:
+                named = [k.value.value for k in getattr(marks["fixture"], "keywords", [])
+                         if k.arg == "name" and isinstance(k.value, ast.Constant)]
+                defined.add(str(named[0]) if named else f.name)
+            elif not f.name.startswith("test_") or "given" in marks or "patch" in marks:
+                continue
+            given = {n.strip() for d in f.decorator_list if isinstance(d, ast.Call) and d.args
+                     and ast.unparse(d.func).endswith("parametrize") for c in ast.walk(d.args[0])
+                     if isinstance(c, ast.Constant) and isinstance(c.value, str) for n in c.value.split(",")}
+            optional = len(f.args.defaults)
+            plain = [*f.args.posonlyargs, *f.args.args]
+            for a in [*plain[:len(plain) - optional], *f.args.kwonlyargs]:
+                if a.arg not in given:
+                    asked.setdefault(a.arg, f"{p.name}: {f.name}")
+    missing = {a: where for a, where in asked.items() if a not in defined}
+    if missing:
+        raise Refused(f"fixtures that no conftest.py or test file defines: {missing}. Use the ones workplan.md's "
+                      "'## Test fixtures' names; the happy path writer adds a missing one to conftest.py")
+
+
+def ruff_tests(root: Path, files: list[Path]) -> None:
+    code, out = run_quiet([pick_python(root), "-m", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
+                           "--line-length", str(CONFIG["ruff_line_length"]), *[str(p) for p in files]], root)
+    if code != 0:
+        raise Refused(f"tests fail ruff; fix them before locking:\n{out[-1500:]}")
+
+
 def check_tests(root: Path, job: dict[str, Any]) -> None:
-    """What the test writer must deliver. Changes no file and only notes the red phase in job."""
+    """What the test writer must deliver. Changes no test and only notes the red phase in job."""
+    merge_halves(root, job)
     dd, sd = docs_dir(root, job["id"]), code_root(root, job)
     if not first_line(dd / "tests.md").startswith("STATUS: READY"):
         raise Refused("tests.md must start with 'STATUS: READY'")
@@ -531,14 +709,22 @@ def check_tests(root: Path, job: dict[str, Any]) -> None:
             names += [t.name for t in python_tests(p)]
         except SyntaxError as e:
             raise Refused(f"{p.name} does not parse: {e}") from e
-    prefixes = [*kind_cfg(job)["test_prefixes"], *(["test_perf_"] if has_perf_target(dd / "requirements.md") else [])]
+    # With agreed limits, the final check sends the load itself, so a performance test would repeat it.
+    perf = load_check_wanted(root, job) and (is_existing(job) or "limits" not in job)
+    prefixes = [*kind_cfg(job)["test_prefixes"], *(["test_perf_"] if perf else [])]
     missing = [pre for pre in prefixes if not any(n.startswith(pre) for n in names)]
     if missing:
         raise Refused(f"no tests named {missing}* (found {len(names)} Python tests)")
+    most = job.get("limits", {}).get("tests")
+    if most and not existing and len(names) > most:
+        raise Refused(f"{len(names)} Python tests, but the user agreed to at most {most} (TEST_LIMITS): merge tests "
+                      "that send the same input, and drop the least important ones")
     # Not the browser tests (always run together), nor files an existing repo had before the job.
     old = _files_before_job(root, job) if existing else set()
     check_feature_tags([p for p in py_tests if p not in e2e_files(root, job)
                         and p.resolve().relative_to(root).as_posix() not in old])
+    if not existing:
+        check_fixtures([p for p in all_files if p.suffix == ".py"])
     untraced = trace_problems(root, job)
     if untraced:
         raise Refused("every requirement and failure mode needs a test: " + "; ".join(untraced))
@@ -556,11 +742,7 @@ def check_tests(root: Path, job: dict[str, Any]) -> None:
     if hits:
         raise Refused(f"tests contain forbidden patterns: {hits}")
 
-    py = pick_python(root)
-    code, out = run_quiet([py, "-m", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
-                           "--line-length", str(CONFIG["ruff_line_length"]), *[str(p) for p in py_tests]], sd)
-    if code != 0:
-        raise Refused(f"tests fail ruff; fix them before locking:\n{out[-1500:]}")
+    ruff_tests(root, py_tests)
 
     # ATDD red phase: with no implementation yet, the Python tests must fail.
     if existing:
@@ -570,7 +752,7 @@ def check_tests(root: Path, job: dict[str, Any]) -> None:
     else:
         # Not the browser tests: they fail without a browser plugin anyway, which would prove nothing.
         unit = [str(p) for p in py_tests if p not in e2e]
-        code, out = run_quiet([py, "-B", "-m", "pytest", *unit, "-q", "-p", "no:cacheprovider"], sd)
+        code, out = run_quiet([pick_python(root), "-B", "-m", "pytest", *unit, "-q", "-p", "no:cacheprovider"], sd)
         if code == 0:
             raise Refused("red phase failed: tests PASS without any implementation")
         job["red_phase"] = f"confirmed for Python tests (pytest exit {code}) at {now()}" + (
@@ -580,9 +762,156 @@ def check_tests(root: Path, job: dict[str, Any]) -> None:
 
 
 def lock_tests(root: Path, job: dict[str, Any]) -> None:
+    for half in HALVES:  # they are in tests.md now
+        half_report(root, job, half).unlink(missing_ok=True)
+    job.pop("draft_update", None)
     set_baseline(root, job)
     job.pop("open_dispute", None)
     job.pop("dispute_decision", None)
+
+
+# ---------------------------------------------------------------- early build
+
+def early_parts(job: dict[str, Any]) -> list[tuple[dict[str, str], str]]:
+    """(service, part) for each early builder; the part is '' when one builder does the whole service."""
+    return [(s, part) for s in services(job) for part in job.get("parts", {}).get(s["name"], [""])]
+
+
+def early_report(root: Path, job: dict[str, Any], svc: dict[str, str], part: str) -> Path:
+    return docs_dir(root, job["id"]) / f"build-{svc['name']}{'.' + part if part else ''}.md"
+
+
+def early_files(base: Path, job: dict[str, Any]) -> dict[str, str]:
+    """The files a builder may own under base, with their hashes: no tests, no docs."""
+    def test(p: Path) -> bool:
+        rel = p.relative_to(base)
+        return rel.parts[0] in ("e2e", CONFIG["docs_dir"]) or any(is_test_file(rel, s["type"]) for s in services(job))
+    return manifest(base, [p for p in walk_files(base) if not test(p)])
+
+
+def start_early_build(root: Path, job: dict[str, Any]) -> None:
+    """Give the builders a copy of the code, so that the tests are still seen failing without the new code."""
+    ws = workspace(root, job)
+    shutil.rmtree(ws, ignore_errors=True)
+    ws.mkdir(parents=True)
+    files = early_files(root, job)
+    for rel in files:
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, ws / rel)
+    job["early_build"] = files
+
+
+INTERFACE = re.compile(r"^```python[ \t]*\n# file: *(\S+)[ \t]*\n(.*?)^```", re.M | re.S)
+
+
+def interface_files(root: Path, job: dict[str, Any]) -> dict[str, str]:
+    """workplan.md's interfaces between the parts, as real files: path -> code. They must hold together before
+    anybody builds against them."""
+    text = (docs_dir(root, job["id"]) / "workplan.md").read_text(encoding="utf-8")
+    m = re.search(r"^## Interfaces\b.*?(?=^## |\Z)", text, re.M | re.S)  # not section(): '# file:' is no heading
+    files = dict(INTERFACE.findall(m.group(0) if m else ""))
+    if job.get("parts") and not files:
+        raise Refused("workplan.md '## Interfaces': parts are built at the same time, so give the code they share in "
+                      "a ```python block that starts with '# file: <path>' (types, Protocols, errors)")
+    for rel, code in files.items():
+        if owner(root, job, root / rel) is None or root not in (root / rel).resolve().parents or ".." in rel \
+                or not rel.endswith(".py"):
+            raise Refused(f"workplan.md '## Interfaces': '{rel}' is not a Python file in a service folder")
+        try:
+            ast.parse(code)
+        except SyntaxError as e:
+            raise Refused(f"workplan.md '## Interfaces': {rel} does not parse: {e}") from e
+        res = subprocess.run([pick_python(root), "-m", "ruff", "check", "--isolated", "--no-cache", "--select",
+                              CONFIG["ruff_select"], "--line-length", str(CONFIG["ruff_line_length"]),
+                              "--stdin-filename", rel, "-"], input=code, cwd=root, capture_output=True, text=True,
+                             encoding="utf-8", errors="replace")
+        if res.returncode != 0:
+            raise Refused(f"workplan.md '## Interfaces': {rel} fails ruff:\n{(res.stdout + res.stderr)[-1500:]}")
+    return files
+
+
+def write_interfaces(root: Path, job: dict[str, Any], files: dict[str, str]) -> None:
+    for rel, code in files.items():
+        p = workspace(root, job) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(code, encoding="utf-8")
+    job["interfaces"] = list(files)
+
+
+def take_early_build(root: Path, job: dict[str, Any]) -> str:
+    """Copy the early build to the workspace root. Returns the next stage."""
+    reports = [early_report(root, job, s, part) for s, part in early_parts(job)]
+    waiting = [p.name for p in reports if not first_line(p).startswith(("STATUS: READY", "STATUS: BLOCKED"))]
+    if waiting:
+        raise Refused(f"the code is being built at the same time; not finished yet: {waiting}")
+    ws, before = workspace(root, job), job["early_build"]
+    built, current = early_files(ws, job), early_files(root, job)
+    changed = [rel for rel in sorted({*built, *before}) if built.get(rel) != before.get(rel)]
+    both = [rel for rel in changed if current.get(rel) not in (before.get(rel), built.get(rel))]
+    if both:
+        raise Refused(f"changed by a builder (in {ws}) and in the workspace root too: {both}. Ask the user which "
+                      "version to keep and put that one in both places")
+    for rel in changed:
+        if rel in built:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ws / rel, root / rel)
+        else:
+            (root / rel).unlink(missing_ok=True)
+    job.pop("early_build")
+    blocked = [p for p in reports if first_line(p).startswith("STATUS: BLOCKED")]
+    if blocked:
+        write_decision(docs_dir(root, job["id"]), blocked)
+        return "needs-human"
+    job["first_run"] = True  # the code meets the tests for the first time at the gate
+    return "gate"
+
+
+def builder_spawns(root: Path, job: dict[str, Any], prompt: str) -> list[dict[str, Any]]:
+    """One builder per service with work, or several when its open tasks share no file."""
+    out: list[dict[str, Any]] = []
+    for s in services(job):
+        if job.get("build_services") and s["name"] not in job["build_services"]:
+            continue
+        st = CONFIG["service_types"][s["type"]]
+        open_tasks = {t["id"]: t for t in tasks.of_service(root, job, s["name"])}
+        listed = docs_dir(root, job["id"]) / "TASKS.md"
+        base = f"{prompt} Service: {s['name']} ({s['type']}). Service folder: {svc_dir(root, job, s)}."
+        groups = job.get("groups", {}).get(s["name"], [])
+        prompts = [base + (f" Tasks: {', '.join(open_tasks)} in {listed}." if open_tasks else "")]
+        if groups:
+            reports = [p for p, name in build_files(root, job).items() if name == s["name"]]
+            prompts = [f"{base} PARALLEL FIX. Tasks: {', '.join(ids)} in {listed}. Other builders do the other tasks "
+                       "in this folder right now. Follow 'Parallel fix' in your rules. Your files: "
+                       f"{', '.join(dict.fromkeys(f for i in ids for f in open_tasks[i]['files']))}. "
+                       f"Report to {report}." for ids, report in zip(groups, reports, strict=True)
+                       if not first_line(report).startswith("STATUS: ")]
+        out += [{"subagent_type": st["agent"], "model": model_for(job, st["model_key"]), "prompt": p}
+                for p in prompts]
+    return out
+
+
+def early_spawns(root: Path, job: dict[str, Any], prompt: str) -> list[dict[str, Any]]:
+    """The early builders that have not reported yet."""
+    ws = workspace(root, job)
+    out: list[dict[str, Any]] = []
+    for s, part in early_parts(job):
+        report = early_report(root, job, s, part)
+        if first_line(report).startswith("STATUS: "):
+            continue
+        st = CONFIG["service_types"][s["type"]]
+        log_it = (f" Add an entry for your change to {docs_dir(root, job['id']) / ADJUSTMENTS} (the format is in the "
+                  "shared rules).") if "gate_entries" in job else ""
+        out.append({"subagent_type": st["agent"], "model": model_for(job, st["model_key"]), "prompt": (
+            f"{prompt} EARLY BUILD: the acceptance tests are being written at the same time, so there are none to "
+            f"read or run. Follow 'Early build' in your rules. Write code only in {ws}: it stands for the workspace "
+            f"root, with the same relative paths. Service: {s['name']} ({s['type']}). "
+            f"Service folder: {ws / s['path']}."
+            + (f" Part: {part}. Other builders write the other parts of this service in the same folder right now: "
+               f"do only '### Task: {s['name']}/{part}' of workplan.md and touch only its files." if part else "")
+            + (f" The interfaces are there already and fixed: {', '.join(job['interfaces'])}. Import them, never "
+               "change them." if job.get("interfaces") else "")
+            + f" Report to {report}.{log_it}")})
+    return out
 
 
 def red_phase_existing(root: Path, job: dict[str, Any]) -> None:
@@ -618,6 +947,37 @@ def red_phase_existing(root: Path, job: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- evidence
 
+def read_requirements(root: Path, job: dict[str, Any]) -> None:
+    """What requirements.md's header lines say about the app."""
+    dd = docs_dir(root, job["id"])
+    req = dd / "requirements.md"
+    if job["version"] > 1:
+        job["size"] = header_value(req, "SIZE").lower()
+        if job["size"] not in ("small", "large"):
+            raise Refused("a change request needs 'SIZE: small|large' in requirements.md")
+        check_changes_section(req, job)
+    kind = header_value(req, "KIND").lower()
+    if kind not in CONFIG["kinds"]:
+        raise Refused(f"requirements.md needs 'KIND: {'|'.join(CONFIG['kinds'])}'")
+    diff = header_value(req, "DIFFICULTY").lower()
+    if diff not in ("easy", "medium", "hard"):
+        raise Refused("requirements.md needs 'DIFFICULTY: easy|medium|hard'")
+    if not (dd / "plan.md").exists():
+        raise Refused("plan.md is missing; intake writes the plan the user approves")
+    job["kind"] = kind
+    job["difficulty"] = diff
+    job["title"] = header_value(req, "TITLE") or job.get("title", job["id"])
+    job["deploy"] = (header_value(req, "DEPLOY") or "local").lower()
+    if containers_asked(job):  # containers were asked for: checked before the review
+        job["repackage"] = True
+    job["stack"] = header_value(req, "STACK")
+    job["services"] = parse_services(header_value(req, "SERVICES"), kind, root.resolve(), is_existing(job))
+    job["storage"] = check_storage(req)
+    if not is_existing(job):
+        job["limits"] = test_limits(req)
+        check_layout(dd / "plan.md", job)
+
+
 def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
     frm = job["stage"]
     if to not in TRANSITIONS.get(frm, set()):
@@ -641,28 +1001,7 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if CONFIG.get("plan_approval", True) and to == "spec":
                 raise Refused("plan approval is on: move intake -> approve-plan and let the user approve")
             job["domain"] = check_clear(root, req)
-            if job["version"] > 1:
-                job["size"] = header_value(req, "SIZE").lower()
-                if job["size"] not in ("small", "large"):
-                    raise Refused("a change request needs 'SIZE: small|large' in requirements.md")
-                check_changes_section(req, job)
-            kind = header_value(req, "KIND").lower()
-            if kind not in CONFIG["kinds"]:
-                raise Refused(f"requirements.md needs 'KIND: {'|'.join(CONFIG['kinds'])}'")
-            diff = header_value(req, "DIFFICULTY").lower()
-            if diff not in ("easy", "medium", "hard"):
-                raise Refused("requirements.md needs 'DIFFICULTY: easy|medium|hard'")
-            if not (dd / "plan.md").exists():
-                raise Refused("plan.md is missing; intake writes the plan the user approves")
-            job["kind"] = kind
-            job["difficulty"] = diff
-            job["title"] = header_value(req, "TITLE") or job.get("title", job["id"])
-            job["deploy"] = (header_value(req, "DEPLOY") or "local").lower()
-            if containers_asked(job):  # containers were asked for: checked before the review
-                job["repackage"] = True
-            job["stack"] = header_value(req, "STACK")
-            job["services"] = parse_services(header_value(req, "SERVICES"), kind, root.resolve(), is_existing(job))
-            job["storage"] = check_storage(req)
+            read_requirements(root, job)
             check_skipped(dd / "plan.md")
 
     elif frm == "approve-plan":
@@ -685,9 +1024,23 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         if is_existing(job):
             check_checks_json(dd / CHECKS_FILE, job)
         check_agent_docs(root, job)
+        if not is_existing(job):
+            check_final_inputs(root, job)
+            files = interface_files(root, job)
+            if job.get("draft_update"):
+                update_draft_work(root, job)
+                write_interfaces(root, job, files)
+            # After a 'resume' there are builder reports already: the usual order, tests and then code.
+            elif not list(dd.glob("build*.md")):
+                start_early_build(root, job)
+                write_interfaces(root, job, files)
 
     elif frm == "tests":
+        if job.get("draft"):
+            raise Refused("a draft stops here: the user approves the plan first, then 'job.py approve' takes it over")
         check_tests(root, job)
+        if "early_build" in job:
+            to = take_early_build(root, job)
         lock_tests(root, job)
 
     elif frm == "fix":
@@ -727,25 +1080,35 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             to = "done"  # only documents changed: there is nothing to gate or review
 
     elif frm == "build":
-        texts = {p: p.read_text(encoding="utf-8") if p.exists() else "" for p in build_files(root, job)}
+        texts_of = build_files(root, job)
+        texts = {p: p.read_text(encoding="utf-8") if p.exists() else "" for p in texts_of}
         if to == "gate":
             not_ready = [p.name for p, t in texts.items() if not t.lstrip().startswith("STATUS: READY")]
             if not_ready:
                 raise Refused(f"not READY yet: {not_ready}")
+            notes = [tasks.note(p) for p in texts if job.get("groups", {}).get(texts_of[p])]
+            problems = [problem for _, problem in notes if problem]
+            if problems and "gate_entries" in job:
+                raise Refused("; ".join(problems))
             if tests_sha(root, job) != job.get("tests_sha"):
                 raise Refused("test files differ from the baseline; builders may not edit tests. Run "
                               f"'job.py next {job['id']}': cf-arbiter reviews the change")
             if f"{source_sha(root, job)}:{job.get('tests_sha')}" == job.get("failed_gate"):
                 raise Refused("the code and tests are exactly what failed the last gate: change the code, or "
                               "raise a DISPUTE (STATUS: BLOCKED) when a test is wrong or flaky")
+            add_entries(root, job, [e for e, _ in notes if e])
+            job["groups"] = {}
         elif to == "tests":
             if not any(t.lstrip().startswith("STATUS: BLOCKED") and "DISPUTE:" in t for t in texts.values()):
                 raise Refused("moving back to tests needs a build file with 'STATUS: BLOCKED' and a 'DISPUTE:' line")
             if too_many_disputes(dd, job):
                 to = "needs-human"
             else:  # the builders that are READY stay ready
-                only_services(job, [s["name"] for s, p in zip(services(job), texts, strict=True)
-                                    if not texts[p].lstrip().startswith("STATUS: READY")])
+                only_services(job, list(dict.fromkeys(
+                    texts_of[p] for p in texts if not texts[p].lstrip().startswith("STATUS: READY"))))
+                add_entries(root, job, [e for p in texts if job.get("groups", {}).get(texts_of[p]) and p.exists()
+                                        and (e := tasks.note(p)[0])])
+                job["groups"] = {}  # one builder does what is left
                 job["open_dispute"] = True  # cf-arbiter rules on it before the test writer runs
                 job.pop("dispute_decision", None)
         elif to == "needs-human":
@@ -763,7 +1126,9 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if header_value(checks, "SOURCE_SHA") != source_sha(root, job):
                 raise Refused("the code changed after the gate ran; re-run the gate")
             job["gate_source_sha"] = source_sha(root, job)
+            job.pop("first_run", None)
             gate_finished(root, job)
+            tasks.tick(root, job)
             job["passed_at"], job["passed_round"] = now(), job["round"]
             if job.get("repackage"):  # a container problem found after the review would repeat it
                 to, job["review_next"] = "package", True
@@ -771,7 +1136,10 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             if gate != "GATE: FAIL":
                 raise Refused("gate -> build needs a 'GATE: FAIL' checks.md for this round")
             job["failed_gate"] = f"{header_value(checks, 'SOURCE_SHA')}:{header_value(checks, 'TESTS_SHA')}"
-            gate_finished(root, job)
+            if job.pop("first_run", False):  # built without the tests: still the first implementation
+                job["round_base"] = job.get("round_base", 0) + 1
+            else:
+                gate_finished(root, job)
             bump_round(root, job, frm, f"gate failed in round {job['round']}",
                        fix_in=named_services(checks, "FAILED_IN"))
             return
@@ -779,15 +1147,19 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
     elif frm == "review":
         review = round_dir(root, job) / "review.md"
         verdict = first_line(review)
-        if to == "done" and not job.get("fix"):
-            raise Refused("a passed review goes to 'report'; only a 'fix' is done without it")
-        if to in ("report", "done"):
+        if to in ("final", "report", "done"):
+            if to != after_review(job):
+                raise Refused(f"a passed review goes to '{after_review(job)}'"
+                              + ("" if is_existing(job) else f" and then to '{after_final(job)}'"))
             if verdict != "VERDICT: PASS":
                 raise Refused(f"review.md says '{verdict or 'missing'}'")
             miss = missing_headings(review, CONFIG["review_headings"])
             if miss:
                 raise Refused(f"review.md is missing sections: {miss}")
             unchanged_since_gate(root, job)
+            problem = read_breaks(root, job)[1] if to == "final" else ""
+            if problem:
+                raise Refused(problem)
         elif to == "build":
             if verdict != "VERDICT: CHANGES":
                 raise Refused("review -> build needs 'VERDICT: CHANGES'")
@@ -815,6 +1187,36 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
             (dd / "decision.md").write_text(
                 f"NEEDS-HUMAN\n\nThe reviewer found that the requirements misread the brief. See "
                 f"rounds/{job['round']}/review.md, '## Independent check'.\n", encoding="utf-8")
+
+    elif frm == "final":
+        report = round_dir(root, job) / "final.md"
+        result = first_line(report)
+        if to in ("report", "done"):
+            if to != after_final(job):
+                raise Refused(f"a passed final check goes to '{after_final(job)}'")
+            if result != "FINAL: PASS":
+                raise Refused(f"final.md says '{result or 'missing'}'; run the final check first")
+            if header_value(report, "SOURCE_SHA") != source_sha(root, job):
+                raise Refused("the code changed after the final check ran; use 'job.py regate <job>'")
+            unchanged_since_gate(root, job)
+        else:
+            if result != "FINAL: FAIL":
+                raise Refused(f"final -> {to} needs 'FINAL: FAIL' in final.md")
+            useless = bool(header_value(report, "DISPUTE"))
+            if useless != (to == "tests"):
+                raise Refused("final.md has a DISPUTE line, so it goes to 'tests' (cf-arbiter rules on it first)"
+                              if useless else "final.md has no DISPUTE line, so it goes to 'build'")
+            if useless and too_many_disputes(dd, job):
+                job["stage"] = "needs-human"
+                log(job, frm, "needs-human", "test dispute limit reached")
+                return
+            if useless:
+                job["open_dispute"] = True
+                job.pop("dispute_decision", None)
+            job["repackage"] = containers_asked(job)
+            bump_round(root, job, frm, f"final check failed in round {job['round']}", to=to,
+                       fix_in=named_services(report, "FAILED_IN"))
+            return
 
     elif frm == "package":
         pkg = round_dir(root, job) / "package.md"
@@ -852,11 +1254,20 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         readme = root / "README.md"
         if not readme.exists() or ref not in readme.read_text(encoding="utf-8").replace("\\", "/"):
             raise Refused(f"README.md is missing or does not mention {ref}")
+        starts = [c for s in services(job) if not is_existing(job) and (c := start_command(root, job, s))]
+        unshown = [c for c in starts if c not in readme.read_text(encoding="utf-8")]
+        if unshown:
+            raise Refused(f"README.md must show the start command that the final check ran: {unshown}")
         check_agent_docs(root, job, ref)
+        checked = state_dir(root, job["id"]) / "locked" / "design.md"
+        if checked.exists() and facts(checked) != facts(dd / "design.md"):
+            raise Refused("the report may correct design.md's text, but not its START and LOAD lines or its list of "
+                          f"failure modes, which were tested. They are in {checked}")
         # The guides are checked for content above: a correct one needs no rewrite.
         if walk.stat().st_mtime < job.get("report_started", 0):
             raise Refused(f"not updated in this report stage: ['{WALKTHROUGH}']; it describes the last round")
         unchanged_since_gate(root, job)
+        tasks.tick(root, job, docs=True)
 
     if to == "spec" and frm in ("intake", "approve-plan"):
         job["docs_lock"] = {}  # a newly approved plan starts a new set of locked docs
@@ -870,6 +1281,20 @@ def check_and_move(root: Path, job: dict[str, Any], to: str) -> None:
         job.pop("fix", None)
     log(job, frm, to)
     job["stage"] = to
+
+
+def add_entries(root: Path, job: dict[str, Any], entries: list[str]) -> None:
+    """Number the entries of the parallel builders and put them in ADJUSTMENTS.md."""
+    p = docs_dir(root, job["id"]) / ADJUSTMENTS
+    n = len(adjustment_entries(root, job))
+    if entries:
+        p.write_text(p.read_text(encoding="utf-8").rstrip("\n") + "\n" + "".join(
+            f"\n## {n + i}. {e}" for i, e in enumerate(entries, 1)), encoding="utf-8")
+
+
+def facts(design: Path) -> list[str]:
+    """The parts of design.md that the tests and the final check used."""
+    return [*re.findall(r"^(?:START|LOAD)\b.*$", design.read_text(encoding="utf-8"), re.M), *items(design, "FM")]
 
 
 def section(text: str, heading: str) -> str:
@@ -942,6 +1367,10 @@ def check_clear(root: Path, req: Path) -> list[str]:
     guessed = [r[1] for r in answers if len(r) > 3 and "not asked" in r[-1].lower()]
     if guessed:
         raise Refused(f"intake may not answer for the user (default not asked): {guessed}" + ask)
+    unasked = [r[1] for r in answers if len(r) > 3 and "overrides the brief" in r[1].lower()
+               and r[-1].strip().lower() != "user"]
+    if unasked:
+        raise Refused(f"a choice that overrides the brief needs the user's own answer, not a default: {unasked}" + ask)
     if answers:
         check_decisions(root)
     return domains
@@ -974,6 +1403,43 @@ def check_workplan(path: Path, job: dict[str, Any]) -> None:
     missing = [t for t in tasks if t not in text]
     if missing:
         raise Refused(f"workplan.md needs one task per service plus the tests: missing {missing}")
+    if not is_existing(job) and job["version"] == 1 and "## Test fixtures" not in text:
+        raise Refused("workplan.md needs '## Test fixtures': the shared fixtures and feature tags (name, type, what it "
+                      "gives), because two agents write the tests at the same time")
+    job["parts"] = check_parts(text, job)
+
+
+def check_parts(text: str, job: dict[str, Any]) -> dict[str, list[str]]:
+    """'### Task: <service>/<part>': parts of one service that are built at the same time. They may not share
+    a file. Returns the parts per service."""
+    parts: dict[str, list[str]] = {}
+    for name, part in re.findall(r"^### Task: ([a-z][a-z0-9-]*)/([a-z][a-z0-9-]*)[ \t]*$", text, re.M):
+        parts.setdefault(name, []).append(part)
+    owns: dict[str, list[str]] = {}
+    for row in table_rows(section(text, "## File ownership")):
+        owns.setdefault(row[-1].strip("` "), []).extend(p.strip("` ") for p in row[0].split(","))
+    for name, mine in parts.items():
+        if name not in [s["name"] for s in services(job)] or len(set(mine)) < 2:
+            raise Refused(f"workplan.md: split a service of this job into two or more parts, or not at all: {name}")
+        files = [(part, p) for part in mine for p in owns.get(f"{name}/{part}", [])]
+        empty = [part for part in mine if part not in [f[0] for f in files]]
+        shared = [f"{a} ({x}) and {b} ({y})" for i, (x, a) in enumerate(files) for y, b in files[i + 1:]
+                  if x != y and (a == b or a.startswith(b.rstrip("/") + "/") or b.startswith(a.rstrip("/") + "/"))]
+        if empty or shared:
+            raise Refused(f"workplan.md '## File ownership': parts of '{name}' without files: {empty}; files with two "
+                          f"owners: {shared}. Parts are built at the same time and may not share a file")
+    return parts
+
+
+def check_final_inputs(root: Path, job: dict[str, Any]) -> None:
+    """What the final check runs: each Python service's start command, and the load when speed has a target."""
+    missing = [f"START {s['name']}: <command>" for s in services(job)
+               if s["type"] == "python" and not start_command(root, job, s)]
+    if missing:
+        raise Refused(f"design.md '## Deployment' needs the README's start command on its own line: {missing}")
+    if load_check_wanted(root, job) and not load_target(root, job):
+        raise Refused("design.md '## Performance SLA' needs one line for the load check, e.g. "
+                      'LOAD: {"method": "POST", "path": "/items", "body": {"name": "{n}"}, "per_second": 100}')
 
 
 def check_checks_json(path: Path, job: dict[str, Any]) -> None:
@@ -1084,15 +1550,15 @@ def write_progress(root: Path, job: dict[str, Any]) -> None:
         prev, stage = at, e["to"]
     running = job["stage"] in LIVE_STAGES
     lines.append(f"| **{job['stage']}** | {prev:%H:%M:%S} | {'running' if running else '-'} | |")
-    lines += ["", "## Rounds", "", "| Round | Gate | Review | Package |", "|---|---|---|---|"]
+    lines += ["", "## Rounds", "", "| Round | Gate | Review | Final | Package |", "|---|---|---|---|---|"]
     rounds_root = dd / "rounds"
     nums = sorted(int(p.name) for p in rounds_root.iterdir() if p.name.isdigit()) if rounds_root.exists() else []
     for n in nums:
         rd = rounds_root / str(n)
         lines.append(f"| {n} | {first_line(rd / 'checks.md') or '-'} | {first_line(rd / 'review.md') or '-'} | "
-                     f"{first_line(rd / 'package.md') or '-'} |")
+                     f"{first_line(rd / 'final.md') or '-'} | {first_line(rd / 'package.md') or '-'} |")
     if not nums:
-        lines.append("| - | - | - | - |")
+        lines.append("| - | - | - | - | - |")
     (dd / "progress.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -1276,14 +1742,36 @@ def arbiter_step(root: Path, job: dict[str, Any], header: str) -> dict[str, Any]
                 f"right. Write {arb} with 'DECISION: APPROVED|REJECTED|TO-USER', 'SUBJECT: change' and "
                 f"'TESTS_SHA: {tests_sha(root, job)}'.")
     else:
-        review = round_dir(root, job, job["round"] - 1) / "review.md"
-        where = (f"the DISPUTE lines in {review}" if review.exists() and re.search(
-            r"^DISPUTE: ", review.read_text(encoding="utf-8"), re.M) else f"the build-*.md files in {dd}")
+        n = job["round"] - 1
+        while n > 1 and not round_dir(root, job, n).is_dir():  # the round limit and a resume leave empty rounds
+            n -= 1
+        last = round_dir(root, job, n)
+        named = [p for p in (last / "review.md", last / "final.md") if header_value(p, "DISPUTE")]
+        where = f"the DISPUTE lines in {named[0]}" if named else f"the build-*.md files in {dd}"
         what = (f"A test is disputed (DISPUTE): read {where}. Decide whether the test is wrong. Write {arb} with "
                 "'DECISION: APPROVED|REJECTED|TO-USER' and 'SUBJECT: dispute'; when approved, describe the exact "
                 "test change for cf-test-writer.")
     prompt = f"{header} {what} Then add one entry to {dd / ADJUSTMENTS}."
     return {"action": "spawn", "subagent_type": "cf-arbiter", "model": model_for(job, "arbiter"), "prompt": prompt}
+
+
+def half_prompt(root: Path, job: dict[str, Any], prompt: str, half: str) -> str:
+    if not half:
+        return prompt
+    most = job.get("limits", {}).get("tests")
+    share = {"happy": most * 2 // 5, "negative": most - most * 2 // 5} if most else {}
+    return (prompt.replace(f"check-tests {job['id']}.", f"check-tests {job['id']} --half {half}.")
+            + f" HALF: {half}. Another test writer does the other half right now: follow 'Two test writers' in your "
+            f"rules. Report to {half_report(root, job, half)}, not to tests.md or the test map."
+            + (f" Write at most {share[half]} test functions." if share else ""))
+
+
+def draft_command(root: Path, job: dict[str, Any]) -> str:
+    """What to run while the user reads: start the draft, or go on with it. '' when there is none to make."""
+    ws = draft.draft_root(root, job["id"])
+    if (state_dir(ws, job["id"]) / "job.json").exists():
+        return f'python "{SCRIPTS / "job.py"}" --root "{ws}" next {job["id"]}'
+    return "" if draft_refusal(root, job) else f'python "{SCRIPTS / "job.py"}" draft {job["id"]}'
 
 
 def cmd_next(args: argparse.Namespace) -> None:
@@ -1318,13 +1806,26 @@ def cmd_next(args: argparse.Namespace) -> None:
         ctx.append(f"This version implements the change request in {job['change_request']}.")
     if stage in ("build", "fix") and job["round"] > 1:
         for n in range(job["round"] - 1, job.get("cycle_round", 0), -1):  # a round may have stopped before its gate
-            reports = [r for f in ("checks.md", "review.md", "package.md")
+            reports = [r for f in ("checks.md", "review.md", "final.md", "package.md")
                        if (r := round_dir(root, job, n) / f).exists()]
             if reports:
                 ctx += [f"Fix what {r} reports." for r in reports if not first_line(r).endswith("PASS")]
                 break
     if job.get("user_note") and stage in ("spec", "tests", "build", "fix"):
         ctx.append(f"The user decided how to continue: read {job['user_note']} and follow it.")
+    corrections = [t["id"] for t in job.get("tasks", []) if not t["done"] and tasks.for_docs(t)]
+    if stage == "report" and corrections:
+        ctx.append(f"Also correct the documents as tasks {', '.join(corrections)} in {dd / 'TASKS.md'} say.")
+    if job.get("draft"):
+        ctx.append("DRAFT: the user is still answering intake's questions. Take the recommended option of every open "
+                   "question and every proposed target in requirements.md as agreed; don't wait and don't ask. This is "
+                   f"a copy of the project: write only under {root}.")
+    if job.get("draft_update") and stage in ("spec", "tests"):
+        old = state_dir(root, job["id"])
+        ctx.append(f"DRAFT UPDATE: a draft was written from the recommended answers. {dd / 'draft-changes.md'} says "
+                   "what the user decided differently. The files are there: change only what this touches"
+                   + (f", see {old / 'design-changes.diff'}" if stage == "tests" else "")
+                   + ", and leave the rest as it is.")
     if stage == "tests":
         ctx.append(f'When everything is written, run: python "{SCRIPTS / "job.py"}" --root "{root}" check-tests '
                    f"{job['id']}. Fix what it refuses before you reply.")
@@ -1349,7 +1850,9 @@ def cmd_next(args: argparse.Namespace) -> None:
         ctx.append("RECHECK: this version was reviewed before. Read only "
                    + (f"the changes since then ({diff}), " if diff else "")
                    + (f"the open findings in {last}, " if last else "")
-                   + f"and {round_dir(root, job) / 'checks.md'}. Don't read the whole repo again.")
+                   + f"and {round_dir(root, job) / 'checks.md'}. Don't read the whole repo again."
+                   + (f" Start your breaks.json from {last.parent / 'breaks.json'}: keep the breaks that still apply."
+                      if last and (last.parent / "breaks.json").exists() else ""))
     if stage in ("build", "fix") and "gate_entries" in job:
         ctx.append(f"If you change code, add an entry for it to {dd / ADJUSTMENTS} (the format is in the shared "
                    "rules).")
@@ -1364,15 +1867,17 @@ def cmd_next(args: argparse.Namespace) -> None:
     if tests_changed(root, job) or open_dispute(job):
         out.update(arbiter_step(root, job, header))
     elif stage == "build":
-        spawns = []
-        for s in services(job):
-            if job.get("build_services") and s["name"] not in job["build_services"]:
-                continue
-            st = CONFIG["service_types"][s["type"]]
-            spawns.append({"subagent_type": st["agent"], "model": model_for(job, st["model_key"]),
-                           "prompt": f"{prompt} Service: {s['name']} ({s['type']}). "
-                                     f"Service folder: {svc_dir(root, job, s)}."})
-        out.update({"action": "spawn-parallel", "agents": spawns})
+        out.update({"action": "spawn-parallel", "agents": builder_spawns(root, job, prompt)})
+    elif stage == "tests" and "early_build" in job:
+        early = early_spawns(root, job, header + "".join(f" {c}" for c in ctx if "check-tests" not in c))
+        writers = [{"subagent_type": AGENT_FOR_STAGE["tests"][0], "model": model_for(job, "tests"),
+                    "prompt": half_prompt(root, job, prompt, half)} for half in waiting_halves(root, job)]
+        if writers or early:
+            out.update({"action": "spawn-parallel", "agents": [*writers, *early]})
+        elif job.get("draft"):
+            out.update({"action": "wait-approval"})
+        else:
+            out.update({"action": "run", "command": f'python "{SCRIPTS / "job.py"}" advance {job["id"]} build'})
     elif stage == "fix":
         s = next(s for s in services(job) if s["name"] == job["fix"]["service"])
         st = CONFIG["service_types"][s["type"]]
@@ -1383,9 +1888,12 @@ def cmd_next(args: argparse.Namespace) -> None:
         agent, key = AGENT_FOR_STAGE[stage]
         out.update({"action": "spawn", "subagent_type": agent, "model": model_for(job, key), "prompt": prompt})
         if stage == "review":
-            out["on_pass"] = "done" if job.get("fix") else "report"
+            out["on_pass"] = after_review(job)
     elif stage == "gate":
         out.update({"action": "gate", "command": f'python "{SCRIPTS / "checks.py"}" {job["id"]}'})
+    elif stage == "final":
+        out.update({"action": "final", "command": f'python "{SCRIPTS / "checks.py"}" --final {job["id"]}',
+                    "on_pass": after_final(job)})
     elif stage == "package":
         out.update({"action": "package", "command": f'python "{SCRIPTS / "checks.py"}" --package {job["id"]}',
                     "on_pass": "review" if job.get("review_next") else "done"})
@@ -1400,6 +1908,8 @@ def cmd_next(args: argparse.Namespace) -> None:
         out.update({"action": "start-package", "command": f'python "{SCRIPTS / "job.py"}" package {job["id"]}'})
     else:
         out.update({"action": "stop", "walkthrough": str(dd / WALKTHROUGH), "readme": str(root / "README.md")})
+    if stage in ("needs-info", "approve-plan") and (command := draft_command(root, job)):
+        out["draft"] = command
     print(json.dumps(out, indent=2))
 
 
@@ -1468,16 +1978,149 @@ def cmd_answer(args: argparse.Namespace) -> None:
     print(f"{job['id']}: reply saved to {dst}; back to intake")
 
 
+def draft_refusal(root: Path, job: dict[str, Any]) -> str:
+    """Why this job gets no draft ('' when it may have one)."""
+    if not CONFIG["early_start"]:
+        return "early_start is off in config.json"
+    if is_existing(job) or job["version"] > 1:
+        return "a draft is only for the first version of a new project"
+    if job["stage"] not in ("needs-info", "approve-plan"):
+        return f"the user isn't being asked anything at stage '{job['stage']}'"
+    return draft.refusal(docs_dir(root, job["id"]) / "requirements.md")
+
+
+def cmd_draft(args: argparse.Namespace) -> None:
+    """Copy the project to factory/draft/<job> and start there at spec, with the recommended answers as agreed."""
+    root = root_dir(args)
+    job = load(root, args.job)
+    why = draft_refusal(root, job)
+    if why:
+        raise Refused(f"no draft: {why}")
+    ws = draft.draft_root(root, job["id"])
+    if (state_dir(ws, job["id"]) / "job.json").exists():
+        raise Refused(f"there is a draft already in {ws}")
+    shutil.rmtree(ws, ignore_errors=True)
+    files = walk_files(root)
+    for p in files:
+        dst = ws / p.relative_to(root)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dst)
+    req = docs_dir(ws, job["id"]) / "requirements.md"
+    req.write_text(re.sub(r"^DECISION:.*$", "DECISION: ACCEPT", req.read_text(encoding="utf-8"), count=1, flags=re.M),
+                   encoding="utf-8")
+    state_dir(ws, job["id"]).mkdir(parents=True)
+    if (root / "docs/DESIGN.md").exists():  # to tell the draft's own entries apart later
+        shutil.copy2(root / "docs/DESIGN.md", state_dir(ws, job["id"]) / "DESIGN.md")
+    copy = {**job, "stage": "spec", "draft": True, "draft_base": manifest(root, files), "created": now(),
+            "history": [], "docs_lock": {}}
+    try:
+        read_requirements(ws, copy)
+    except Refused:
+        shutil.rmtree(ws, ignore_errors=True)
+        raise
+    lock_docs(ws, copy, "approve-plan")
+    save(ws, copy)
+    print(f"{job['id']}: draft started in {ws}; nothing in it reaches the project before the approval. "
+          f"Next: {draft_command(root, job)}")
+
+
+def take_draft(root: Path, job: dict[str, Any], ws: Path) -> str:
+    """The plan is approved and job is at 'spec': take over what the draft has. Returns what happened."""
+    old = load(ws, job["id"])
+    dd, drafted = docs_dir(root, job["id"]), docs_dir(ws, job["id"])
+    shape = draft.reshaped(drafted / "requirements.md", dd / "requirements.md")
+    if shape:
+        return f"draft dropped: the answers changed {', '.join(shape)}"
+    base: dict[str, str] = old["draft_base"]
+    kept: list[str] = []
+    skip = {"requirements.md", "plan.md", "brief.md", "progress.md", ADJUSTMENTS}
+    for p in walk_files(ws):
+        rel = p.relative_to(ws).as_posix()
+        dst = root / rel
+        if sha256(p) == base.get(rel, "") or (p.parent == drafted and p.name in skip):
+            continue
+        if rel == "docs/DESIGN.md":
+            text = dst.read_text(encoding="utf-8") if dst.exists() else ""
+            start = state_dir(ws, job["id"]) / "DESIGN.md"
+            known = start.read_text(encoding="utf-8") if start.exists() else ""
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(draft.merged_decisions(known, text, p.read_text(encoding="utf-8")), encoding="utf-8")
+        elif sha256(dst) not in (base.get(rel, ""), sha256(p)):
+            kept.append(rel)  # the user changed it meanwhile
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
+    src, target = workspace(ws, old), workspace(root, job)
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
+    for p in walk_files(src):
+        dst = target / p.relative_to(src)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, dst)
+    for key in ("early_build", "parts", "interfaces"):
+        job[key] = old.get(key, {})
+    merge_halves(root, job)
+    job["draft_times"] = {"started": old["created"], "ready": old["updated"]}
+    said = draft.changes(drafted / "requirements.md", dd / "requirements.md")
+    if said:
+        (dd / "draft-changes.md").write_text(
+            "# What the user decided differently from the draft\n\n" + said, encoding="utf-8")
+        for name in ("design.md", "workplan.md"):
+            shutil.copy2(dd / name, state_dir(root, job["id"]) / f"draft-{name}")
+        job["draft_update"] = True
+        what = "draft taken over; the spec writer updates what the answers changed (draft-changes.md)"
+    else:
+        check_and_move(root, job, "tests")
+        what = "draft taken over as it is"
+    return what + (f"; your own version kept of {kept}" if kept else "")
+
+
+def update_draft_work(root: Path, job: dict[str, Any]) -> None:
+    """The spec writer went over the draft's design: if it changed, the tests and the code follow; else they stay."""
+    dd, sd = docs_dir(root, job["id"]), state_dir(root, job["id"])
+    diff: list[str] = []
+    for name in ("design.md", "workplan.md"):
+        before, after = ((p.read_text(encoding="utf-8").splitlines()) for p in (sd / f"draft-{name}", dd / name))
+        diff += difflib.unified_diff(before, after, f"a/{name}", f"b/{name}", lineterm="")
+    if not diff:
+        return
+    (sd / "design-changes.diff").write_text("\n".join(diff) + "\n", encoding="utf-8")
+    ready = dd / "tests.md"
+    if ready.exists():  # the test writer sets it to READY again
+        ready.write_text(ready.read_text(encoding="utf-8").replace("STATUS: READY", "STATUS: UPDATE", 1),
+                         encoding="utf-8")
+    for p in [half_report(root, job, h) for h in HALVES] + list(dd.glob("build*.md")):
+        p.unlink(missing_ok=True)
+
+
 def cmd_approve(args: argparse.Namespace) -> None:
     root = root_dir(args)
     job = load(root, args.job)
     if job["stage"] != "approve-plan":
         raise Refused(f"job is at '{job['stage']}', not approve-plan")
+    ws = draft.draft_root(root, job["id"])
+    drafted = (state_dir(ws, job["id"]) / "job.json").exists() and not args.__dict__["drop-draft"]
+    if drafted:
+        waiting = draft_waiting(ws, load(ws, job["id"]))
+        if waiting:
+            raise Refused(f"the draft isn't finished: {waiting}. Go on with '{draft_command(root, job)}' until it says "
+                          "wait-approval, then approve; or approve with --drop-draft to start again without it")
     job["_approved"] = True
     check_and_move(root, job, "spec")
     job["history"][-1]["note"] = "plan approved by user"
+    what = take_draft(root, job, ws) if drafted else ""
     save(root, job)
-    print(f"{job['id']}: plan approved; now at stage 'spec'")
+    shutil.rmtree(ws, ignore_errors=True)
+    print(f"{job['id']}: plan approved; now at stage '{job['stage']}'" + (f" ({what})" if what else ""))
+
+
+def draft_waiting(ws: Path, old: dict[str, Any]) -> list[str]:
+    """What the draft's agents still have to deliver."""
+    if old["stage"] != "tests":
+        return ["design.md"]
+    return [*[f"tests-{h}.md" if h else "tests.md" for h in waiting_halves(ws, old)],
+            *[p.name for s, part in early_parts(old) if not first_line(p := early_report(ws, old, s, part)).startswith(
+                "STATUS: ")]]
 
 
 def cmd_followup(args: argparse.Namespace) -> None:
@@ -1497,11 +2140,13 @@ def cmd_followup(args: argparse.Namespace) -> None:
         if (dd / name).exists():
             shutil.copy2(dd / name, archive / name)
     for name in ("briefing.md", "workplan.md", "tests.md", WALKTHROUGH, "decision.md", "rounds",
+                 "TASKS.md", "draft-changes.md",
                  *[p.name for p in dd.glob("build*.md")], *[p.name for p in dd.glob("answers-*.md")]):
         if (dd / name).exists():
             os.replace(dd / name, archive / name)
     frm = job["stage"]
-    for key in ("fix", "build_services", "user_note", "review_next"):
+    for key in ("fix", "build_services", "user_note", "review_next", "first_run", "early_build", "parts", "interfaces",
+                "groups", "tasks", "draft_update"):
         job.pop(key, None)
     job.update({"version": job["version"] + 1, "round": 1, "disputes": 0, "round_base": 0, "cycle_round": 0,
                 "cycle_at": now(), "size": None,
@@ -1579,7 +2224,7 @@ def cmd_regate(args: argparse.Namespace) -> None:
     """The user edited code by hand (no requirement change): run the gate and review again."""
     root = root_dir(args)
     job = load(root, args.job)
-    if job["stage"] not in ("review", "report", "done"):
+    if job["stage"] not in ("review", "final", "report", "done"):
         raise Refused(f"regate works after the gate has passed; this job is at '{job['stage']}'")
     frm = job["stage"]  # changed test files are reviewed by cf-arbiter before the gate runs
     start_cycle(job)
@@ -1616,6 +2261,7 @@ def cmd_resume(args: argparse.Namespace) -> None:
     job["disputes"] = 0
     job["user_note"] = str(dst)
     only_services(job, [])  # the decision may concern any of them
+    job["groups"] = {}
     job["stage"] = build_stage(job) if args.stage == "build" else args.stage
     log(job, "needs-human", job["stage"], f"human note {dst.name}")
     save(root, job)
@@ -1640,6 +2286,9 @@ def cmd_check_tests(args: argparse.Namespace) -> None:
     job = load(root, args.job)
     if job["stage"] != "tests":
         raise Refused(f"check-tests works in the tests stage; this job is at '{job['stage']}'")
+    if args.half and not check_half(root, job, args.half):
+        print(f"{job['id']}: the {args.half} tests are ready; the other half is still being written")
+        return
     check_tests(root, job)
     print(f"{job['id']}: the tests are ready ({job['test_count']} Python tests)")
 
@@ -1751,7 +2400,8 @@ def main() -> None:
         **{"no-hook": {"action": "store_true", "help": "don't install the git pre-commit hook"}})
     add("next", cmd_next, "job")
     add("advance", cmd_advance, "job", "stage")
-    add("approve", cmd_approve, "job")
+    add("draft", cmd_draft, "job")
+    add("approve", cmd_approve, "job", **{"drop-draft": {"action": "store_true", "dest": "drop-draft"}})
     add("answer", cmd_answer, "job", file={"required": True})
     add("followup", cmd_followup, "job", file={"required": True})
     add("rescan", cmd_rescan, "job", file={})
@@ -1762,7 +2412,7 @@ def main() -> None:
     add("package", cmd_package, "job")
     add("resume", cmd_resume, "job", "stage", file={"required": True})
     add("restore", cmd_restore, "job")
-    add("check-tests", cmd_check_tests, "job")
+    add("check-tests", cmd_check_tests, "job", half={"choices": list(HALVES)})
     add("approve-tests", cmd_approve_tests, "job", user={"action": "store_true"})
     add("reject-tests", cmd_reject_tests, "job", user={"action": "store_true"})
     add("precommit", cmd_precommit)

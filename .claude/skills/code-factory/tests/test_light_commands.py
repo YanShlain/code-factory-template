@@ -82,7 +82,13 @@ def test_example_reviewed_fix_is_done_without_a_report_stage(ws: Path) -> None:
     write(ws, "docs/j/rounds/2/review.md", "VERDICT: PASS\n" + "\n".join(CONFIG["review_headings"]) + "\n")
     out = next_action(ws)
     assert "RECHECK" in out["prompt"]
-    assert out["on_pass"] == "done"
+    assert out["on_pass"] == "final"
+    write(ws, "docs/j/rounds/2/breaks.json",
+          '[{"file": "app/main.py", "old": "X = 1", "new": "X = 2", "test": "test_risk_x"}]')
+    ok(run(ws, "advance", "j", "final"))
+    assert next_action(ws)["on_pass"] == "done"
+    write(ws, "docs/j/rounds/2/final.md",
+          f"FINAL: PASS\nSOURCE_SHA: {common.source_sha(ws, load(ws))}\n")
     ok(run(ws, "advance", "j", "done"))
     assert load(ws).get("fix") is None
 

@@ -6,9 +6,9 @@ AI tools such as Claude Code, often while sharing your screen.
 
 It carries a **code factory**: a Claude Code skill and eight agents that take a brief through
 clarifying questions, an approved plan, a design, acceptance tests, a parallel build, a
-deterministic quality gate, an independent review and a written walkthrough. You stay in control:
-the factory asks you the questions to put to the interviewer, and nothing is built before you
-approve the plan.
+deterministic quality gate, an independent review, a final check and a written walkthrough. You stay in control:
+the factory asks you the questions to put to the interviewer, and nothing enters the project before you
+approve the plan. While you read, it prepares a draft from its recommended answers in a separate folder.
 
 ## Use it
 
@@ -43,13 +43,16 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 
 | Stage | What happens | What you see |
 |---|---|---|
-| Intake | Requirement discovery, repeated until nothing is unclear: up to 8 functional questions per round to ask the interviewer aloud, marked High, Medium or Low, each with the top options, their pros and cons, and a recommendation, plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs) | `requirements.md` with numbered `FR-n`, each with success criteria, and measurable `NFR-n`; `docs/DESIGN.md` with every decision and its trade-offs |
+| Intake | Requirement discovery, repeated until nothing is unclear: up to 8 functional questions per round to ask the interviewer aloud, marked High, Medium or Low, each with the top options, their pros and cons, and a recommendation, plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs, and the most tests and seconds to spend on them). A choice that would override the brief is asked on its own, with an example; "defaults" doesn't accept it | `requirements.md` with numbered `FR-n`, each with success criteria, and measurable `NFR-n`; `docs/DESIGN.md` with every decision and its trade-offs |
+| Draft | While you answer and read the plan: design, tests and code from the recommended answers, in `factory/draft/`. On approval the factory compares your answers with it, keeps what still fits, and redoes only what changed. No draft when an open question could change the kind of app, its services or storage, or overrides the brief | `draft-changes.md`, when an answer changed something |
 | Plan | You approve the plan. Anything left out to save time is listed under `## Skipped`, approved by the interviewer | `plan.md` |
 | Spec | Design doc citing every `FR`/`NFR`; each failure mode states its exact trigger and expected result | `design.md`, `workplan.md` |
-| Tests | Black-box acceptance and risk tests written before the code (a performance test only when a requirement has a number), checked to fail, then saved as the baseline. Every requirement and failure mode must have a test, and every test has a feature tag, so agents run one feature at a time and the full suite runs in the gate. Any later test change (a dispute, or an edit made anywhere) is reviewed by `cf-arbiter`, and some cases go to you; each is logged with why it was needed | `tests.md`, `docs/TEST_MAP.md`, `ADJUSTMENTS.md` |
-| Build | One builder per service, in parallel. Extra tests an agent needs while working go in `tmp_test_*.py`: git-ignored, and deleted when the job is done | `build-<service>.md` |
-| Gate | Lint, strict types, all tests, a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
+| Tests | Two agents at the same time, one for the happy path and one for edge cases and risks. Black-box acceptance and risk tests written from the design, within the agreed limits, checked to fail, then saved as the baseline. Every requirement and failure mode must have a test, and every test has a feature tag, so agents run one feature at a time. Tests over 1 second are tagged `slow` and wait for the final check. Any later test change (a dispute, or an edit made anywhere) is reviewed by `cf-arbiter`, and some cases go to you; each is logged with why it was needed | `tests.md`, `docs/TEST_MAP.md`, `ADJUSTMENTS.md` |
+| Build | At the same time as the tests, in a separate folder: one builder per service, or per part of a service (API, logic, storage) when the parts share no file; the interfaces between parts are written first, as real typed code that nobody may change. The code meets the tests at the gate (in an existing repo, the tests come first). Extra tests an agent needs while working go in `tmp_test_*.py`: git-ignored, and deleted when the job is done | `build-<service>.md` |
+| Gate | Lint, strict types, the happy path tests, then all other tests except the slow ones (if the happy path fails, it stops there), a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
+| Fixes | What the gate or a review finds goes into a task list with check boxes, by area. Tasks that share no file are fixed at the same time, up to three; one gate checks them together | `TASKS.md` |
 | Review | Independent check against the brief, a critical-logic list for you to audit, and an audit of the risk tests; a test that can't fail is disputed and goes to `cf-arbiter` | `rounds/N/review.md` |
+| Final check | Once, for a new project: all tests with the slow ones, the README's start command in a clean copy, a 5-second load check when speed has a target (errors, or less than half the agreed speed, fail; the measured speed is reported), and bugs added on purpose to a copy of the app, to prove that the tests notice them | `rounds/N/final.md` |
 | Report | Walkthrough for the deep dive; README, AGENTS.md and CLAUDE.md are brought up to date | `walkthrough.md` |
 | Containers | Docker Compose (and Kubernetes if asked) start once; when the requirements ask for containers this runs before the review | `rounds/N/package.md` |
 

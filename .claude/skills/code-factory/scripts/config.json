@@ -1,6 +1,8 @@
 {
   "max_rounds": 3,
   "plan_approval": true,
+  "early_start": true,
+  "max_parallel_fixes": 3,
   "state_dir": "factory/jobs",
   "docs_dir": "docs",
   "default_stack": "Python 3.12+ with FastAPI and pydantic, managed with uv; React + TypeScript built with Vite, tested with Vitest + Testing Library; SQLite for storage (a JSON file only with the user's permission); Docker + docker-compose for running everything together",
@@ -139,6 +141,9 @@
   "ruff_select": "E,F,W,B,UP,SIM",
   "ruff_line_length": 100,
   "pytest_timeout_seconds": 120,
+  "slow_test_seconds": 1,
+  "max_breaks": 8,
+  "load_check_seconds": 5,
   "step_timeout_seconds": 600,
   "smoke_timeout_seconds": 20,
   "fuzz_package": "schemathesis==4.34.4",
