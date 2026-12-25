@@ -15,7 +15,7 @@
 
 ## Adjustments log (only when your prompt asks for an entry)
 
-`<job folder>/ADJUSTMENTS.md` explains why the code wasn't right the first time. Add one entry at the end
+`<job folder>/HISTORY.md` explains why the code wasn't right the first time. Add one entry at the end
 for the change you made, with the next number:
 
 ```

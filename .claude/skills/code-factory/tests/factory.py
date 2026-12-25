@@ -21,6 +21,37 @@ import job as job_mod  # noqa: E402
 TEST_FILE = "tests/test_app.py"
 CONFTEST = ('import pytest\n\n\ndef pytest_configure(config: pytest.Config) -> None:\n'
             '    config.addinivalue_line("markers", "greeting: says hello")\n')
+DECISIONS = "# Design: j\n\n## Design decisions\n\n- **One process.** Simple.\n  *Alternative:* two processes.\n"
+PLAN = """# Plan
+
+## Tests
+
+### Normal use
+
+| # | Test | What it checks | Cases | Covers |
+|---|---|---|---|---|
+| 1 | Greet | Says hello by name | 1 | FR-1 |
+
+### Risks and limits
+
+| # | Test | What it checks | Cases | Covers |
+|---|---|---|---|---|
+| 2 | Long name | Is accepted | 1 | FR-1 |
+| 3 | No name | Is refused | 2 | FR-1 |
+
+### Not tested
+
+- **Two greetings at once:** nothing is stored.
+
+## Out of scope
+
+- **Goodbye:** the brief asks for a greeting only.
+
+## Skipped
+
+- Docker: runs locally only. approved by the interviewer
+"""
+NUMBERS = {"edge": 2, "risk": 3}  # which row of PLAN a kind of test belongs to; the others: 1
 MAP_HEAD = "# Test map\n\n## j\n\n| Requirement | Feature | Tests |\n|---|---|---|\n"
 
 
@@ -63,16 +94,16 @@ def write(root: Path, rel: str, text: str) -> Path:
 
 
 def load(root: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((root / "factory/jobs/j/job.json").read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads((root / ".factory/jobs/j/job.json").read_text(encoding="utf-8"))
     return data
 
 
 def set_job(root: Path, **values: Any) -> None:
-    write(root, "factory/jobs/j/job.json", json.dumps({**load(root), **values}))
+    write(root, ".factory/jobs/j/job.json", json.dumps({**load(root), **values}))
 
 
 def write_tests(root: Path, *kinds: str, tag: str = "@pytest.mark.greeting\n") -> None:
-    body = "\n\n\n".join(f'{tag}def test_{k}_x() -> None:\n    """FR-1: greets."""\n    assert app.main'
+    body = "\n\n\n".join(f'{tag}def test_{k}_x() -> None:\n    """TC-{NUMBERS.get(k, 1)}, FR-1: greets."""\n    assert app.main'
                          for k in kinds)
     write(root, TEST_FILE, f"import app.main\nimport pytest\n\n\n{body}\n")
     write(root, "tests/conftest.py", CONFTEST)
@@ -83,26 +114,26 @@ def new_job(root: Path, stage: str, **values: Any) -> None:
     job = {"id": "j", "title": "j", "stage": stage, "round": 1, "version": 1, "kind": "backend",
            "difficulty": "medium", "layout": "new", "created": "2026-12-20T10:00:00", "history": [],
            "services": [{"name": "api", "type": "python", "path": "."}], **values}
-    write(root, "factory/jobs/j/job.json", json.dumps(job))
-    write(root, "docs/j/ADJUSTMENTS.md", "# Adjustments: j\n")
+    write(root, ".factory/jobs/j/job.json", json.dumps(job))
+    write(root, ".factory/docs/j/HISTORY.md", "# Adjustments: j\n")
 
 
 def at_tests(root: Path) -> None:
     """Requirements, design, tests and the test map are written; the baseline isn't set yet."""
     new_job(root, "tests")
-    write(root, "docs/j/tests.md", "STATUS: READY\n")
-    write(root, "docs/j/requirements.md",
+    write(root, ".factory/docs/j/tests.md", "STATUS: READY\n")
+    write(root, ".factory/docs/j/requirements.md",
           "DECISION: ACCEPT\n\n## Requirements\n### Functional\n- FR-1: greets\n### Non-functional\n"
           "- NFR-1: performance: not required\n\n## Assumptions\n- none\n")
-    write(root, "docs/j/design.md", "SPEC: j\n\n## Failure Modes\n- **FM-1**: empty name\n  - Trigger: x\n")
+    write(root, ".factory/docs/j/design.md", "SPEC: j\n\n## Failure Modes\n- **FM-1**: empty name\n  - Trigger: x\n")
     write_tests(root, "example", "edge", "risk")
-    write(root, "docs/TEST_MAP.md",
+    write(root, ".factory/TEST_MAP.md",
           MAP_HEAD + "| FR-1 | greeting | test_example_x, test_edge_x |\n| FM-1 | greeting | `test_risk_x` |\n")
 
 
 def entry(root: Path, what: str = "the fix") -> None:
-    """One complete ADJUSTMENTS.md entry."""
-    p = root / "docs/j/ADJUSTMENTS.md"
+    """One complete HISTORY.md entry."""
+    p = root / ".factory/docs/j/HISTORY.md"
     n = p.read_text(encoding="utf-8").count("\n## ") + 1
     p.write_text(p.read_text(encoding="utf-8") + f"\n## {n}. {what}\n\n- Change: x\n- Why needed: x\n"
                  "- Why not right the first time: x\n- Found when: x\n- Factory fix: x\n", encoding="utf-8")
@@ -116,4 +147,4 @@ def finished(root: Path, stage: str = "done", **values: Any) -> None:
     job_mod.set_baseline(root, job)
     job_mod.take_snapshot(root, job)
     job.update({"stage": stage, "gate_source_sha": common.source_sha(root, job), "gate_entries": 0, **values})
-    write(root, "factory/jobs/j/job.json", json.dumps(job))
+    write(root, ".factory/jobs/j/job.json", json.dumps(job))

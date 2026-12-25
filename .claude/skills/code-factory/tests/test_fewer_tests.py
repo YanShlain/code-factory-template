@@ -20,7 +20,7 @@ NO_PERF = "- NFR-1: performance: not required\n- NFR-2: a request times out afte
 
 
 def requirements(root: Path, nfrs: str) -> None:
-    write(root, "docs/j/requirements.md",
+    write(root, ".factory/docs/j/requirements.md",
           "DECISION: ACCEPT\n\n## Requirements\n### Functional\n- FR-1: answers in JSON\n"
           f"### Non-functional\n{nfrs}\n## Assumptions\n- none\n")
 
@@ -111,7 +111,7 @@ def at_package(root: Path) -> None:
     """Passed the gate with the current files; the container check has just passed."""
     assert run(root, "advance", "j", "build").returncode == 0
     set_job(root, stage="package", gate_source_sha=common.source_sha(root, load(root)))
-    write(root, "docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
+    write(root, ".factory/docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
 
 
 def test_example_tmp_tests_are_deleted_when_the_job_is_done(ws: Path) -> None:
@@ -140,7 +140,7 @@ def test_risk_a_users_own_tmp_test_file_is_never_deleted(tmp_path: Path) -> None
     set_job(tmp_path, kind="backend", services=[{"name": "api", "type": "python", "path": "."}], stage="package")
     job = load(tmp_path)
     set_job(tmp_path, gate_source_sha=common.source_sha(tmp_path, job), tests_sha=common.tests_sha(tmp_path, job))
-    write(tmp_path, "docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
+    write(tmp_path, ".factory/docs/j/rounds/1/package.md", "PACKAGE: PASS\n")
     added = write(tmp_path, "tests/tmp_test_new.py", "x = 1\n")
     res = run(tmp_path, "advance", "j", "done")
     assert res.returncode == 0, res.stderr

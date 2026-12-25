@@ -20,7 +20,7 @@ from factory import (
     write_tests,
 )
 
-MAP = "docs/TEST_MAP.md"
+MAP = ".factory/TEST_MAP.md"
 
 
 @pytest.fixture
@@ -38,7 +38,7 @@ def test_example_complete_map_is_accepted(ws: Path) -> None:
 
 
 def test_risk_requirement_without_a_test_is_refused(ws: Path) -> None:
-    p = ws / "docs/j/requirements.md"
+    p = ws / ".factory/docs/j/requirements.md"
     p.write_text(p.read_text(encoding="utf-8").replace("### Non", "- **FR-2**: says goodbye\n### Non"),
                  encoding="utf-8")
     refused(run(ws, "advance", "j", "build"), "FR-2", "TEST_MAP.md")
@@ -72,7 +72,7 @@ def test_edge_other_jobs_rows_are_ignored(ws: Path) -> None:
 
 
 def test_edge_removed_requirement_needs_no_test(ws: Path) -> None:
-    p = ws / "docs/j/requirements.md"
+    p = ws / ".factory/docs/j/requirements.md"
     p.write_text(p.read_text(encoding="utf-8").replace("### Non", "- FR-2: goodbye (removed in v2)\n### Non"),
                  encoding="utf-8")
     advance(ws)

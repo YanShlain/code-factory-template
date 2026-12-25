@@ -2,8 +2,8 @@
 """Code-factory deterministic gate.
 
 Modes (run from the workspace root):
-  checks.py <job>              Gate one job at stage "gate". Writes docs/<job>/rounds/N/checks.md
-                               (and the full log in factory/jobs/<job>/). Exit 0 PASS, 1 FAIL,
+  checks.py <job>              Gate one job at stage "gate". Writes .factory/docs/<job>/rounds/N/checks.md
+                               (and the full log in .factory/jobs/<job>/). Exit 0 PASS, 1 FAIL,
                                2 BLOCKED (approved docs changed, test files changed since the
                                baseline, or no browser for the e2e tests; no checks.md is written).
   checks.py --final <job>      Once, after the review (new projects): all tests with the slow ones, the start
@@ -30,7 +30,7 @@ Gate steps: files exist, test baseline, forbidden patterns, then per service:
 and, for a fullstack job, the browser tests against all services running together.
 
 Existing-repo jobs (layout "existing") keep the repo's own toolchain: per service, the gate runs
-the steps declared in docs/<job>/checks.json (part of the tests baseline) from the service's folder,
+the steps declared in .factory/docs/<job>/checks.json (part of the tests baseline) from the service's folder,
 plus its optional smoke boot; only suppressions added by the job count as forbidden.
 """
 
@@ -66,6 +66,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     changed_tests,
     code_files,
     code_root,
+    design_path,
     docs_dir,
     e2e_files,
     forbidden_hits,
@@ -202,7 +203,7 @@ def react_service_steps(svc_dir: Path, label: str) -> list[Step]:
 
 
 def declared(root: Path, job: dict[str, Any], svc: dict[str, str]) -> dict[str, Any]:
-    """Existing repo: this service's entry in docs/<job>/checks.json (validated by job.py at spec)."""
+    """Existing repo: this service's entry in .factory/docs/<job>/checks.json (validated by job.py at spec)."""
     data = json.loads((docs_dir(root, job["id"]) / CHECKS_FILE).read_text(encoding="utf-8"))
     cfg: dict[str, Any] = data["services"][svc["name"]]
     return cfg
@@ -905,7 +906,7 @@ def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -
     if rel.parts[:2] == (".claude", "worktrees") and len(rel.parts) > 3:  # same path in the main checkout
         path = root / Path(*rel.parts[3:])
     dd, cr = docs_dir(root, job["id"]), code_root(root, job)
-    if path in [root / str(CONFIG["test_map"]), root / "docs/DESIGN.md"]:
+    if path in [root / str(CONFIG["test_map"]), design_path(root, job)]:
         return "other agents keep it; describe the change in your build file"
     if dd in path.parents:
         report = path.parent == dd and path.name.endswith(".md") and any(
@@ -960,7 +961,7 @@ def cmd_guard(svc_type: str, data: dict[str, Any] | None = None) -> None:
     if isinstance(command, str):
         ws = Path(data.get("cwd") or os.getcwd())
         busy = any(building(json.loads(j.read_text(encoding="utf-8")))
-                   for base in (ws, *(ws / "factory" / "draft").glob("*"))
+                   for base in (ws, *(ws / ".factory" / "draft").glob("*"))
                    for j in (base / str(CONFIG["state_dir"])).glob("*/job.json"))
         reason = shell_write_reason(command) if busy else None
         if reason:

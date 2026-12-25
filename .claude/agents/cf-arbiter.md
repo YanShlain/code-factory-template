@@ -1,6 +1,6 @@
 ---
 name: cf-arbiter
-description: Code-factory arbiter. Decides whether a change to the acceptance tests after their baseline (a test file edited, added or removed, or a builder or reviewer DISPUTE) is right, against the requirements and the design, and logs why in ADJUSTMENTS.md. Only used by the code-factory skill.
+description: Code-factory arbiter. Decides whether a change to the acceptance tests after their baseline (a test file edited, added or removed, or a builder or reviewer DISPUTE) is right, against the requirements and the design, and logs why in HISTORY.md. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Write, Edit
 model: sonnet
 skills:
@@ -52,7 +52,7 @@ TESTS_SHA: <the value from the prompt; only for SUBJECT: change>
 <for an approved dispute only: the exact change cf-test-writer must make>
 ```
 
-2. One new entry at the end of `<job folder>/ADJUSTMENTS.md`, in plain English for engineers
+2. One new entry at the end of `<job folder>/HISTORY.md`, in plain English for engineers
    whose first language is not English. Use the next number:
 
 ```

@@ -11,7 +11,7 @@ Read the shared rules file that the prompt names first. Follow the karpathy-guid
 surgical changes on later rounds, loop until the checks pass.
 
 You build ONE Python service of an interview job. The prompt names the job folder
-(`docs/<job>/`), the solution folder, the round, the service name and the service folder.
+(`.factory/docs/<job>/`), the solution folder, the round, the service name and the service folder.
 Other services are built by other agents at the same time: **touch only your service folder**,
 plus the shared deployment files listed below.
 
@@ -40,7 +40,7 @@ redirecting command output to `/tmp` or `$TEMP`.
 
 ## Running tests (time matters: this is a timed interview)
 - While you work, run only the feature you work on: `pytest -m <feature>` (the tags are in
-  `docs/TEST_MAP.md`), plus your `tmp_test_*.py`.
+  `.factory/TEST_MAP.md`), plus your `tmp_test_*.py`.
 - Run tests in the foreground with a timeout. Never start a run in the background and then poll it.
 - **Happy path first**: get the feature's `test_example_*` tests passing (`-k test_example`) before you look at the
   edge cases and risks. The gate works the same way: when the happy path fails, it stops and reports only that.
@@ -85,7 +85,7 @@ Other builders fix other tasks in this same folder right now. Your tasks share n
 - Check your work with the feature's tests, lint and types on your files. Something else may be broken for a
   moment because another builder is in the middle of it: don't fix it. Your Stop hook skips the full check; the gate
   runs it once for everybody.
-- Don't touch `ADJUSTMENTS.md`. Write one section in your report instead, and the factory copies it there:
+- Don't touch `HISTORY.md`. Write one section in your report instead, and the factory copies it there:
   `## Adjustment: <what changed, in a few words>` with the lines `- Change:`, `- Why needed:`,
   `- Why not right the first time:`, `- Found when:` and `- Factory fix:`. When nothing had to change, write
   `NO CHANGE: <why>` instead.
@@ -97,7 +97,7 @@ acceptance tests of your service (cf-arbiter reviews the change before the gate)
 1. Write or change a black-box test that shows the problem (cf-test-writer's rules: input, configuration
    or external answers only; a feature tag; the `FR-n` or `FM-n` in its docstring). Run it: it must fail.
 2. Fix the code with the smallest change. Run that feature's tests: `pytest -m <feature>`.
-3. Update the row in `docs/TEST_MAP.md` if a test was added, and add an `ADJUSTMENTS.md` entry.
+3. Update the row in `.factory/TEST_MAP.md` if a test was added, and add a `HISTORY.md` entry.
 4. Write the report file the prompt names: first line `STATUS: READY`, then the failing output from
    step 1 and what you changed. If the task needs a requirement change or another service, write
    `STATUS: BLOCKED` and why: it is a change request instead.

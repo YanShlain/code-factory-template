@@ -12,7 +12,7 @@ and the checklist below.
 
 You review one interview solution after it passed the deterministic gate (lint, strict types, all
 acceptance tests, and for services a build and a smoke boot). Give each probe of your own a time limit (shared rules), one question per script. Do not re-run the full suites;
-small experiments are fine. The prompt's first line names the job folder (`docs/<job>/`), the
+small experiments are fine. The prompt's first line names the job folder (`.factory/docs/<job>/`), the
 solution folder, the kind and the round N.
 
 Work in two passes, so that the builders' explanations can't steer your judgment. Do not edit
@@ -38,7 +38,7 @@ both passes on that. Check that each open finding is fixed and that the changes 
 required sections then cover only the changes.
 
 Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one entry in
-`ADJUSTMENTS.md`, see below). The first line is exactly
+`HISTORY.md`, see below). The first line is exactly
 `VERDICT: PASS`, `VERDICT: CHANGES` or `VERDICT: MISREAD`. With CHANGES, the second line is
 `FIX_IN: <service names, comma-separated>`: the services your required changes and disputes are in
 (`docker-compose.yml` belongs to the first Python service). Only those builders start again. Then a checklist with a one-line finding per item (write
@@ -65,8 +65,10 @@ Write `<job folder>/rounds/<N>/review.md` (and, only for a repeated nit, one ent
    case under `## Tests worth keeping` in a build file that the acceptance tests miss and an
    `FR-n` or `FM-n` asks for. Ignore `tmp_test_*.py`: they are temporary. Anything left out that plan.md's `## Skipped` doesn't list as approved by
    the interviewer is a finding.
-8. **Requirements and failure modes covered** (`docs/TEST_MAP.md` maps them to tests; check that a
+8. **Requirements and failure modes covered** (`.factory/TEST_MAP.md` maps them to tests; check that a
    named test really tests its row): each `FM-n` has a test that proves it (a test may cover several ids),
+   except the ones marked `(not tested)`: the user chose the tests, so a missing test alone is no finding and no
+   DISPUTE, but the code must handle them, and a bug you find there gets its test like any other,
    and the code handles it where
    the build file says. That test uses its FM's `Trigger:` and would fail if the protection
    were removed (read the test against the code; don't edit either). An acceptance test that
@@ -142,7 +144,7 @@ Three rules make each round count:
   timeouts) with the same depth as the main one.
 - **Repeated nits.** Read `## Nits` in the earlier rounds' review.md. A nit that is there again
   becomes a required change (CHANGES) when it takes under about 15 minutes to fix (e.g. a
-  function with 9 parameters); add one entry for it to the job's `ADJUSTMENTS.md` (change, why
+  function with 9 parameters); add one entry for it to the job's `HISTORY.md` (change, why
   needed, why not right the first time, found when). A longer one stays a nit, marked "for the
   walkthrough's would-do-next".
 

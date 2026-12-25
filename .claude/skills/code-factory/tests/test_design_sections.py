@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from factory import DECISIONS
 
 SKILL = Path(__file__).resolve().parent.parent
 JOB = SKILL / "scripts" / "job.py"
@@ -25,13 +26,13 @@ NEW_SECTIONS = ["## Input variants", "## Paths"]
 
 def write_spec_job(root: Path, headings: list[str]) -> None:
     """A backend job at the spec stage whose design.md has exactly these headings."""
-    (root / "factory/jobs/j").mkdir(parents=True)
-    dd = root / "docs/j"
+    (root / ".factory/jobs/j").mkdir(parents=True)
+    dd = root / ".factory/docs/j"
     dd.mkdir(parents=True)
     job = {"id": "j", "title": "j", "stage": "spec", "round": 1, "version": 1, "kind": "backend",
            "difficulty": "easy", "layout": "new", "created": "2026-12-08T10:00:00", "history": [],
            "services": [{"name": "api", "type": "python", "path": "."}]}
-    (root / "factory/jobs/j/job.json").write_text(json.dumps(job), encoding="utf-8")
+    (root / ".factory/jobs/j/job.json").write_text(json.dumps(job), encoding="utf-8")
     (dd / "design.md").write_text("SPEC: j\n\n" + "\n\ntext\n\n".join(headings) + "\nSTART api: uv run main.py\n",
                                   encoding="utf-8")
     (dd / "briefing.md").write_text("briefing\n", encoding="utf-8")
@@ -39,7 +40,8 @@ def write_spec_job(root: Path, headings: list[str]) -> None:
         "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n"
         "## Test fixtures\n",
         encoding="utf-8")
-    (root / "docs/DESIGN.md").write_text("# Design decisions and trade-offs\n\n- x\n  - Chosen: x\n", encoding="utf-8")
+    (root / "docs").mkdir()
+    (root / "docs/DESIGN.md").write_text(DECISIONS, encoding="utf-8")
     (root / "AGENTS.md").write_text("agents\n", encoding="utf-8")
     (root / "CLAUDE.md").write_text("@AGENTS.md\n", encoding="utf-8")
 
@@ -70,7 +72,7 @@ def test_risk_design_without_a_class_section_is_refused(tmp_path: Path, missing:
 @pytest.mark.parametrize("stage", ["spec", "review"])
 def test_example_spec_and_review_prompts_name_the_checklists(tmp_path: Path, stage: str) -> None:
     write_spec_job(tmp_path, all_headings())
-    p = tmp_path / "factory/jobs/j/job.json"
+    p = tmp_path / ".factory/jobs/j/job.json"
     p.write_text(p.read_text(encoding="utf-8").replace('"stage": "spec"', f'"stage": "{stage}"'),
                  encoding="utf-8")
     res = subprocess.run([sys.executable, str(JOB), "--root", str(tmp_path), "next", "j"],

@@ -11,7 +11,7 @@ Read the shared rules file that the prompt names first. Follow the karpathy-guid
 speculative components, libraries or abstractions, surgical changes on later rounds.
 
 You build ONE React service of a fullstack interview job. The prompt names the job folder
-(`docs/<job>/`), the solution folder, the round, the service name and the service folder.
+(`.factory/docs/<job>/`), the solution folder, the round, the service name and the service folder.
 Other services are built by other agents at the same time: **touch only your service folder**.
 
 Read `design.md` (binding: API Contract, user flows, Security, Failure Modes), `workplan.md`
@@ -68,7 +68,7 @@ Other builders fix other tasks in this same folder right now. Your tasks share n
 - Check your work with the feature's tests, lint and types on your files. Something else may be broken for a
   moment because another builder is in the middle of it: don't fix it. Your Stop hook skips the full check; the gate
   runs it once for everybody.
-- Don't touch `ADJUSTMENTS.md`. Write one section in your report instead, and the factory copies it there:
+- Don't touch `HISTORY.md`. Write one section in your report instead, and the factory copies it there:
   `## Adjustment: <what changed, in a few words>` with the lines `- Change:`, `- Why needed:`,
   `- Why not right the first time:`, `- Found when:` and `- Factory fix:`. When nothing had to change, write
   `NO CHANGE: <why>` instead.

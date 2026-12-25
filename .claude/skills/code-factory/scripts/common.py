@@ -1,14 +1,15 @@
 """Shared helpers for job.py (state machine) and checks.py (gate).
 
 Folders per job:
-  <root>/factory/jobs/<job>/   machine state: job.json, logs, caches   (state_dir)
-  <root>/docs/<job>/           readable docs the agents write          (docs_dir)
+  <root>/.factory/jobs/<job>/  machine state: job.json, logs, caches   (state_dir)
+  <root>/.factory/docs/<job>/  the working documents of the agents     (docs_dir)
+  <root>/docs/DESIGN.md        the one document people read            (design_path)
   <root>                       the code, always at the workspace root  (code_root)
     layout "new":      a single service is the root itself; several services get one folder
                        each, named after the service (plus docker-compose.yml and e2e/ at the root)
     layout "existing": each service keeps the folder it already has (SERVICES entries carry it
                        as name:type@path), and the gate runs the repo's own commands from
-                       docs/<job>/checks.json
+                       .factory/docs/<job>/checks.json
 """
 
 from __future__ import annotations
@@ -36,6 +37,11 @@ def state_dir(root: Path, job_id: str) -> Path:
 
 def docs_dir(root: Path, job_id: str) -> Path:
     return root / str(CONFIG["docs_dir"]) / job_id
+
+
+def design_path(root: Path, job: dict[str, Any]) -> Path:
+    """The job's design document in git. job.py create picks another name when the repo already has a DESIGN.md."""
+    return root / str(job.get("design_doc", "docs/DESIGN.md"))
 
 
 def is_existing(job: dict[str, Any]) -> bool:
@@ -126,12 +132,11 @@ def _walk(base: Path) -> list[Path]:
 
 
 def code_files(root: Path, job: dict[str, Any]) -> list[Path]:
-    """The job's source files. The factory's own docs are not source: docs/<job>/ and the root
-    README.md / AGENTS.md / CLAUDE.md change after the gate."""
+    """The job's source files. The design document and the root README.md / AGENTS.md / CLAUDE.md
+    are not source: they change after the gate."""
     files = walk_files(code_root(root, job))
-    dd = docs_dir(root, job["id"]).resolve()
-    root_docs = {(root / n).resolve() for n in CONFIG["root_doc_files"]}
-    return [p for p in files if dd not in p.resolve().parents and p.resolve() not in root_docs]
+    root_docs = {(root / n).resolve() for n in CONFIG["root_doc_files"]} | {design_path(root, job).resolve()}
+    return [p for p in files if p.resolve() not in root_docs]
 
 
 def is_test_file(path: Path, svc_type: str) -> bool:
@@ -193,6 +198,21 @@ def changed_tests(root: Path, job: dict[str, Any]) -> list[str]:
     return sorted(k for k in set(now) | set(before) if now.get(k) != before.get(k))
 
 
+def section(text: str, heading: str) -> str:
+    """The text under a '## ' or '### ' heading, up to the next heading of the same level or higher."""
+    level = len(heading) - len(heading.lstrip("#"))
+    m = re.search(rf"^{re.escape(heading)}\b[^\n]*\n(.*?)(?=^#{{1,{level}}} |\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def table_rows(text: str) -> list[list[str]]:
+    """The data rows of the markdown tables in text (no header, no separator)."""
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in text.splitlines()
+            if ln.strip().startswith("|")]
+    rules = [i for i, r in enumerate(rows) if all(re.fullmatch(r":?-+:?", c) for c in r)]
+    return [r for i, r in enumerate(rows) if i not in rules and i + 1 not in rules]
+
+
 # ---------------------------------------------------------------- traceability
 
 ID_LINE = re.compile(r"^(?:\s*(?:[-*|#]+|\d+\.)\s*)?\**((N?FR|FM)-\d+)\b")
@@ -219,7 +239,7 @@ def python_tests(path: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
 
 
 def map_rows(root: Path, job_id: str) -> dict[str, list[str]]:
-    """docs/TEST_MAP.md, section '## <job>': requirement or failure mode -> the tests it names."""
+    """.factory/TEST_MAP.md, section '## <job>': requirement or failure mode -> the tests it names."""
     path = root / str(CONFIG["test_map"])
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     m = re.search(rf"^## {re.escape(job_id)}[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
@@ -248,7 +268,8 @@ def trace_problems(root: Path, job: dict[str, Any]) -> list[str]:
     if not rows:
         return [f"{CONFIG['test_map']} has no '## {job['id']}' table (Requirement | Feature | Tests)"]
     covered = {k for k, v in rows.items() if v} | set(re.findall(r"\b(?:FR|FM)-\d+\b", docs))
-    ids = [*items(dd / "requirements.md", "FR"), *items(dd / "design.md", "FM")]
+    ids = [*items(dd / "requirements.md", "FR"), *[k for k, v in items(dd / "design.md", "FM").items()
+                                                       if "(not tested" not in v.splitlines()[0]]]
     out = [f"{i} has no test in {CONFIG['test_map']}" for i in ids if i not in covered]
     for key, tests in rows.items():
         for name in tests:
@@ -354,9 +375,9 @@ def read_breaks(root: Path, job: dict[str, Any], new_tests: Collection[str] = ()
 
 
 # ---------------------------------------------------------------- adjustments log
-# docs/<job>/ADJUSTMENTS.md: why each change after the first implementation was needed.
+# .factory/docs/<job>/HISTORY.md: why each change after the first implementation was needed.
 
-ADJUSTMENTS = "ADJUSTMENTS.md"
+ADJUSTMENTS = "HISTORY.md"
 ENTRY_LINES = ("Change", "Why needed", "Why not right the first time", "Found when")
 
 
@@ -491,7 +512,7 @@ def pick_python(root: Path) -> str:
 
 
 def write_file_list(root: Path, job_id: str) -> None:
-    """factory/jobs/<job>/files.json: the job's source files relative to its code root, for the dashboard.
+    """.factory/jobs/<job>/files.json: the job's source files relative to its code root, for the dashboard.
 
     The dashboard can't rely on directory listings: http.server serves a folder's index.html
     instead of listing it.

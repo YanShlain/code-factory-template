@@ -7,7 +7,7 @@
   group in the drawer; served from the workspace root.
 
   Serve from the workspace root:  python -m http.server 8765 --bind 127.0.0.1  (job.py dashboard picks the next free port when 8765 is taken)
-  Then open:                      http://127.0.0.1:8765/factory/dashboard.html
+  Then open:                      http://127.0.0.1:8765/.factory/dashboard.html
 -->
 <html lang="en">
 <head>
@@ -292,11 +292,10 @@
 
 <script>
 const POLL_MS = 2000
-// Page lives at <workspace>/factory/dashboard.html; jobs at factory/jobs, code at the workspace root.
-// Page lives at <workspace>/factory/dashboard.html. State: factory/jobs/<id>/job.json;
-// readable docs: docs/<id>/; code: the workspace root.
+// Page lives at <workspace>/.factory/dashboard.html. State: .factory/jobs/<id>/job.json;
+// working documents: .factory/docs/<id>/; code: the workspace root.
 const JOBS = 'jobs/'
-const DOCS = '../docs/'
+const DOCS = 'docs/'
 const SKIP_DIRS = new Set(['node_modules', '.venv', 'dist', 'build', '__pycache__', '.mypy_cache',
   '.pytest_cache', '.ruff_cache', 'coverage', '.vite', 'data'])
 const CODE_EXT = /\.(py|tsx?|jsx?|css|html|json|toml|ya?ml|md|cfg|ini|txt)$|(^|\/)(Dockerfile|\.gitignore)$/
@@ -478,7 +477,7 @@ async function poll() {
     await render()
     if (openJobId) await refreshDrawer()
     status.className = 'status'
-    status.innerHTML = `<span class="dot"></span>factory/jobs · ${new Date().toLocaleTimeString()}`
+    status.innerHTML = `<span class="dot"></span>.factory/jobs · ${new Date().toLocaleTimeString()}`
   } catch (err) {
     status.className = 'status error'
     status.innerHTML = `<span class="dot"></span>${esc(err.message)}`
@@ -491,7 +490,7 @@ async function listing(dir) {
   return [...doc.querySelectorAll('a')].map((a) => decodeURIComponent(a.getAttribute('href')))
 }
 
-// job.py writes each factory/jobs/<id>/job.json.
+// job.py writes each .factory/jobs/<id>/job.json.
 async function loadJobs() {
   let hrefs
   try { hrefs = await listing(JOBS) } catch { return [] }
@@ -528,7 +527,7 @@ async function listCodeDir(dir, prefix, depth) {
   return out
 }
 
-// job.py and the gate write factory/jobs/<id>/files.json. Directory listings are only a fallback:
+// job.py and the gate write .factory/jobs/<id>/files.json. Directory listings are only a fallback:
 // http.server serves a folder's index.html instead of listing it.
 async function listCode(job) {
   const id = encodeURIComponent(job.id)
