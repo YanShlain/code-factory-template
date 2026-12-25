@@ -546,12 +546,42 @@ def start_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[St
             kill_tree(proc)
 
 
+LOAD_VALUES = 250  # '{n}' in a load request goes from 1 to this
+
+
+def send_one(conn: http.client.HTTPConnection, request: dict[str, Any], n: int) -> int:
+    body = json.dumps(request["body"]).replace("{n}", str(n)) if "body" in request else None
+    conn.request(request["method"], request["path"].replace("{n}", str(n)), body, {"Content-Type": "application/json"})
+    res = conn.getresponse()
+    res.read()
+    return res.status
+
+
+def load_setup(port: int, requests: list[dict[str, Any]]) -> str:
+    """Create the data the load needs. Returns the first request that failed, or ''."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        for r in requests:
+            for n in range(1, LOAD_VALUES + 1 if "{n}" in json.dumps(r) else 2):
+                try:
+                    status = send_one(conn, r, n)
+                except (OSError, http.client.HTTPException) as e:
+                    return f"setup {r['method']} {r['path']}: {type(e).__name__}"
+                if status >= 400:
+                    return f"setup {r['method']} {r['path']}: HTTP {status}"
+    finally:
+        conn.close()
+    return ""
+
+
 def load_step(svc: dict[str, str], port: int, target: dict[str, Any]) -> Step:
     """Send the agreed load for a few seconds. Errors fail, and so does less than half the agreed rate. Between
     half and the full rate is only reported, because the client shares this machine with the service. '{n}' in
-    the path or body becomes 1 to 250."""
+    the path or body becomes 1 to 250. The 'setup' requests go first: once each, or once for every n."""
+    failed = load_setup(port, target.get("setup", []))
+    if failed:
+        return f"{svc['name']}: load check", False, f"{failed}; the load was not sent"
     rate, seconds = target["per_second"], CONFIG["load_check_seconds"]
-    body = json.dumps(target["body"]) if "body" in target else ""
     count, lock = itertools.count(), threading.Lock()
     took: list[float] = []
     errors: list[str] = []
@@ -565,15 +595,11 @@ def load_step(svc: dict[str, str], port: int, target: dict[str, Any]) -> Step:
             if i >= rate * seconds or time.monotonic() - begin > seconds:
                 return
             time.sleep(max(0.0, begin + i / rate - time.monotonic()))
-            n = str(i % 250 + 1)
             sent = time.monotonic()
             try:
-                conn.request(target["method"], target["path"].replace("{n}", n), body.replace("{n}", n) or None,
-                             {"Content-Type": "application/json"})
-                res = conn.getresponse()
-                res.read()
-                if res.status >= 400:
-                    errors.append(f"HTTP {res.status}")
+                status = send_one(conn, target, i % LOAD_VALUES + 1)
+                if status >= 400:
+                    errors.append(f"HTTP {status}")
             except (OSError, http.client.HTTPException) as e:
                 errors.append(type(e).__name__)
                 conn.close()
@@ -587,8 +613,8 @@ def load_step(svc: dict[str, str], port: int, target: dict[str, Any]) -> Step:
     elapsed = max(time.monotonic() - begin, 0.001)
     p95 = sorted(took)[int(len(took) * 0.95)] * 1000 if took else 0
     seen = ", ".join(f"{errors.count(e)} x {e}" for e in sorted(set(errors))) or "none"
-    return (f"{svc['name']}: load check, {len(took) / elapsed:.0f} of {rate} requests per second, p95 {p95:.0f} ms "
-            "(client on the same machine)", not errors and len(took) / elapsed >= rate / 2,
+    return (f"{svc['name']}: load check with {target['method']} {target['path']}, {len(took) / elapsed:.0f} of {rate} "
+            f"requests per second, p95 {p95:.0f} ms (client on the same machine)", not errors and len(took) / elapsed >= rate / 2,
             f"errors: {seen}; fails on any error, or below half the agreed rate")
 
 

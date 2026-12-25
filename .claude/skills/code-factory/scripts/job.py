@@ -1510,7 +1510,8 @@ def check_final_inputs(root: Path, job: dict[str, Any]) -> None:
         raise Refused(f"design.md '## Deployment' needs the README's start command on its own line: {missing}")
     if load_check_wanted(root, job) and not load_target(root, job):
         raise Refused("design.md '## Performance SLA' needs one line for the load check, e.g. "
-                      'LOAD: {"method": "POST", "path": "/items", "body": {"name": "{n}"}, "per_second": 100}')
+                      'LOAD: {"method": "POST", "path": "/items", "body": {"name": "{n}"}, "per_second": 100}, '
+                      'with "setup": [{"method": ..., "path": ..., "body": ...}] when it needs data first')
 
 
 def check_checks_json(path: Path, job: dict[str, Any]) -> None:
@@ -1612,6 +1613,10 @@ def write_progress(root: Path, job: dict[str, Any]) -> None:
                "needs-human": "your decision (see decision.md)"}.get(job["stage"])
     if waiting:
         lines.append(f"- **Waiting on you:** {waiting}")
+    if job.get("draft_times"):
+        begin, ready = (dt.datetime.fromisoformat(job["draft_times"][k]) for k in ("started", "ready"))
+        lines.append(f"- **Draft (design, tests and code):** {begin:%H:%M:%S} to {ready:%H:%M:%S}, "
+                     f"{fmt_secs((ready - begin).total_seconds())}, partly while waiting on you")
     lines += ["", "## Timeline", "", "| Stage | Started | Duration | Why it ended |", "|---|---|---|---|"]
     prev, stage = dt.datetime.fromisoformat(job["created"]), "intake"
     for e in job.get("history", []):
@@ -2045,6 +2050,7 @@ def cmd_answer(args: argparse.Namespace) -> None:
     if job["stage"] not in ("needs-info", "approve-plan"):
         raise Refused(f"job is at '{job['stage']}', not needs-info or approve-plan")
     dst = copy_note(root, job, "answers", args.file)
+    job.pop("approved_at", None)
     log(job, job["stage"], "intake", f"user reply in {dst.name}")
     job["stage"] = "intake"
     save(root, job)
@@ -2133,7 +2139,11 @@ def take_draft(root: Path, job: dict[str, Any], ws: Path) -> str:
     for key in ("early_build", "parts", "interfaces"):
         job[key] = old.get(key, {})
     merge_halves(root, job)
-    job["draft_times"] = {"started": old["created"], "ready": old["updated"]}
+    reports = [drafted / "tests.md", *[half_report(ws, old, h) for h in HALVES],
+               *[early_report(ws, old, s, part) for s, part in early_parts(old)]]
+    ready = max(p.stat().st_mtime for p in reports if p.exists())
+    job["draft_times"] = {"started": old["created"],
+                          "ready": dt.datetime.fromtimestamp(ready).isoformat(timespec="seconds")}
     said = draft.changes(drafted / "requirements.md", dd / "requirements.md")
     if said:
         (dd / "draft-changes.md").write_text(
@@ -2176,11 +2186,17 @@ def cmd_approve(args: argparse.Namespace) -> None:
     if drafted:
         waiting = draft_waiting(ws, load(ws, job["id"]))
         if waiting:
-            raise Refused(f"the draft isn't finished: {waiting}. Go on with '{draft_command(root, job)}' until it says "
-                          "wait-approval, then approve; or approve with --drop-draft to start again without it")
+            job.setdefault("approved_at", now())  # for the timeline: from here on nobody waits for the user
+            save(root, job)
+            raise Refused(f"the approval is noted, but the draft isn't finished: {waiting}. Go on with "
+                          f"'{draft_command(root, job)}' until it says wait-approval, then approve; or approve with --drop-draft to start again without it")
     job["_approved"] = True
     check_and_move(root, job, "spec")
     job["history"][-1]["note"] = "plan approved by user"
+    if "approved_at" in job:
+        end = job["history"].pop()
+        job["history"] += [{**end, "at": job.pop("approved_at"), "to": "draft"},
+                           {**end, "from": "draft", "note": "the draft went on after the approval"}]
     what = take_draft(root, job, ws) if drafted else ""
     save(root, job)
     shutil.rmtree(ws, ignore_errors=True)

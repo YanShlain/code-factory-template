@@ -278,13 +278,18 @@ def start_command(root: Path, job: dict[str, Any], svc: dict[str, str]) -> str:
 
 
 def load_target(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
-    """design.md's 'LOAD: {...}' line: the request and the rate of the load check. None: there is no usable one."""
+    """design.md's 'LOAD: {...}' line: the request and the rate of the load check, and in 'setup' the requests that
+    first create the data it needs. None: there is no usable one."""
     try:
         data = json.loads(header_value(docs_dir(root, job["id"]) / "design.md", "LOAD") or "null")
     except json.JSONDecodeError:
         return None
-    good = (isinstance(data, dict) and isinstance(data.get("method"), str)
-            and str(data.get("path", "")).startswith("/")
+
+    def request(r: Any) -> bool:
+        return (isinstance(r, dict) and isinstance(r.get("method"), str)
+                and str(r.get("path", "")).startswith("/"))
+
+    good = (request(data) and isinstance(data.get("setup", []), list) and all(map(request, data.get("setup", [])))
             and isinstance(data.get("per_second"), int) and data["per_second"] > 0
             and data.get("service", services(job)[0]["name"]) in [s["name"] for s in services(job)])
     return data if good else None

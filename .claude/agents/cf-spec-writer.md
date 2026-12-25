@@ -39,6 +39,10 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   running app (job.py checks it). Pick the most important request, and use `{n}` (it becomes 1 to 250) so that
   requests differ and a cache can't hide the real cost. `service` is only needed with several Python services:
   `LOAD: {"method": "POST", "path": "/items", "body": {"name": "item {n}"}, "per_second": 100}`
+  The app starts with an empty database. When the request needs data that isn't there, don't pick a weaker request: add
+  the requests that create it, with enough of it for the whole load (5 seconds at the agreed rate). They are sent first,
+  once each, or once for every `{n}`:
+  `LOAD: {"setup": [{"method": "POST", "path": "/items", "body": {"name": "a", "stock": 100000}}], "method": "POST", "path": "/orders", "body": {"item": "a"}, "per_second": 100}`
 - `## User Flows` (fullstack): the main flow and any other flow requirements.md asks for, step by
   step: what the user does and sees. Name every control and message the steps use by its
   accessible role and exact text. For every action, say when the screen changes: at once (and what it

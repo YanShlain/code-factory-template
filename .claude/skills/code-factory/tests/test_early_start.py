@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -206,6 +208,37 @@ def test_edge_the_two_halves_of_the_tests_are_joined_when_the_draft_is_taken_ove
     ok(run(ws, "approve", "j"))
     ok(run(ws, "advance", "j", "build"))
     assert common.map_rows(ws, "j")["FR-1"] == ["test_example_x", "test_edge_x"]
+
+
+def test_risk_the_timeline_tells_waiting_for_the_user_from_waiting_for_the_draft(ws: Path) -> None:
+    drafted(ws)
+    report = ws / DRAFT / "docs/j/build-api.md"
+    report.unlink()
+    answer(ws)
+    refused(run(ws, "approve", "j"), "approval is noted")
+    noted = load(ws)["approved_at"]
+    refused(run(ws, "approve", "j"), "build-api.md")
+    assert load(ws)["approved_at"] == noted  # the first time counts
+    write(ws, f"{DRAFT}/docs/j/build-api.md", "STATUS: READY\n")
+    done = dt.datetime.fromisoformat(noted) + dt.timedelta(minutes=7)
+    os.utime(report, (done.timestamp(), done.timestamp()))
+    ok(run(ws, "approve", "j"))
+    job = load(ws)
+    steps = [(e["from"], e["to"]) for e in job["history"]]
+    assert steps[-3:] == [("approve-plan", "draft"), ("draft", "spec"), ("spec", "tests")]
+    assert job["history"][-3]["at"] == noted and "approved_at" not in job
+    assert job["draft_times"]["ready"] == done.isoformat()  # the last report, not the end of the design
+    text = (ws / "docs/j/progress.md").read_text(encoding="utf-8")
+    assert "**Draft (design, tests and code):**" in text and f"to {done:%H:%M:%S}" in text
+
+
+def test_edge_a_changed_answer_forgets_the_noted_approval(ws: Path) -> None:
+    drafted(ws)
+    (ws / DRAFT / "docs/j/build-api.md").unlink()
+    answer(ws)
+    refused(run(ws, "approve", "j"), "approval is noted")
+    answer(ws)
+    assert "approved_at" not in load(ws)
 
 
 def test_edge_an_existing_repo_has_no_draft(tmp_path: Path) -> None:

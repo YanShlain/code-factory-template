@@ -215,8 +215,8 @@ the `next` command for it. Run the usual loop there: every `job.py` call for the
 spec → tests and code, and ends at `wait-approval`. Agent prompts are used exactly as printed.
 - The user's messages come first. When they answer, run `answer` and intake in the project as usual, also while the
   draft's agents still work. Never `advance` the project and the draft with each other's root.
-- **On approval, let the draft finish**: go on with its loop until `wait-approval`, then run `job.py approve <job>` in the
-  project. It compares the approved requirements with the draft's. Nothing changed: the design, tests and code are taken
+- **On approval, run `job.py approve <job>` in the project at once.** While the draft isn't finished it notes the time of the
+  approval (for the timeline) and refuses: go on with the draft's loop until `wait-approval`, then run it again. It compares the approved requirements with the draft's. Nothing changed: the design, tests and code are taken
   over and the job goes on at `tests`, then the gate. Something changed: the spec writer updates only that, and then the
   tests and code follow if the design changed (`docs/<job>/draft-changes.md`). KIND, SERVICES or STORAGE changed: the
   draft is dropped. Tell the user which one it was, in one line.

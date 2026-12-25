@@ -283,6 +283,50 @@ def test_risk_less_than_half_the_agreed_speed_fails(monkeypatch: pytest.MonkeyPa
     assert step[1] is passed, step
 
 
+@pytest.mark.parametrize(("setup", "passed", "said"), [
+    ([{"method": "POST", "path": "/products", "body": {"sku": "A{n}"}}], True, "POST /holds"),
+    ([], False, "404"),
+    ([{"method": "POST", "path": "/nowhere"}], False, "setup POST /nowhere: HTTP 404"),
+])
+def test_risk_the_load_check_first_creates_the_data_it_needs(monkeypatch: pytest.MonkeyPatch, setup: list[Any],
+                                                             passed: bool, said: str) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import checks
+    products: set[str] = set()
+    holds: list[str] = []
+
+    class Shop(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or "{}")
+            if self.path == "/products":
+                products.add(body["sku"])
+            elif self.path == "/holds":
+                holds.append(body["sku"])
+            found = self.path == "/products" or (self.path == "/holds" and body["sku"] in products)
+            self.send_response(201 if found else 404)
+            self.end_headers()
+
+        def log_message(self, *args: Any) -> None:
+            pass
+
+    monkeypatch.setitem(checks.CONFIG, "load_check_seconds", 1)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        step = checks.load_step({"name": "api"}, server.server_port, {
+            "setup": setup, "method": "POST", "path": "/holds", "body": {"sku": "A{n}"}, "per_second": 50})
+    finally:
+        server.shutdown()
+    assert step[1] is passed, step
+    assert said in step[0] + step[2]
+    if passed:
+        assert len(products) == 250  # one for every value '{n}' takes in the load
+    if "nowhere" in said:
+        assert not holds  # no load without its data
+
+
 # ---------------------------------------------------------------- slow tests stay out of the build
 
 def pytest_steps(root: Path, monkeypatch: pytest.MonkeyPatch, out: str = "") -> list[str]:

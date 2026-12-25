@@ -80,6 +80,10 @@ def test_risk_the_plan_names_the_folder_the_factory_uses(intake: Path, services:
     ("", True, False),
     ("LOAD: {nope}", True, False),
     ('LOAD: {"method": "POST", "path": "/x", "body": {}, "per_second": 1000}', True, True),
+    ('LOAD: {"setup": [{"method": "POST", "path": "/a", "body": {}}], "method": "GET", "path": "/", "per_second": 9}',
+     True, True),
+    ('LOAD: {"setup": [{"path": "/a"}], "method": "GET", "path": "/", "per_second": 9}', True, False),
+    ('LOAD: {"setup": {"method": "POST", "path": "/a"}, "method": "GET", "path": "/", "per_second": 9}', True, False),
     ("", False, True),
 ])
 def test_risk_a_speed_target_needs_a_load_check(tmp_path: Path, line: str, load_check: bool, accepted: bool) -> None:
