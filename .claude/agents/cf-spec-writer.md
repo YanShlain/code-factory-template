@@ -32,9 +32,17 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
 - `## Constraints`: sizes, value ranges, load numbers from requirements.md.
 - `## Acceptance Scenarios`: numbered Given / When / Then items, grouped under
   `### Examples`, `### Boundaries`, `### Traps`, `### Invariants`.
-- `## Performance SLA`: latency or throughput targets at the agreed load, the input size for
-  the perf test, and a time budget a correct solution meets with margin. When no NFR has a
+- `## Performance SLA`: latency or throughput targets at the agreed load, the input size (for
+  the perf test in an existing repo; a new project has only the load check below), and a time budget a correct solution meets with margin. When no NFR has a
   performance number, write "No performance target" and nothing else: no perf test is written.
+  With a target, and `load check yes` in TEST_LIMITS, add one line that says what the load check sends to the
+  running app (job.py checks it). Pick the most important request, and use `{n}` (it becomes 1 to 250) so that
+  requests differ and a cache can't hide the real cost. `service` is only needed with several Python services:
+  `LOAD: {"method": "POST", "path": "/items", "body": {"name": "item {n}"}, "per_second": 100}`
+  The app starts with an empty database. When the request needs data that isn't there, don't pick a weaker request: add
+  the requests that create it, with enough of it for the whole load (5 seconds at the agreed rate). They are sent first,
+  once each, or once for every `{n}`:
+  `LOAD: {"setup": [{"method": "POST", "path": "/items", "body": {"name": "a", "stock": 100000}}], "method": "POST", "path": "/orders", "body": {"item": "a"}, "per_second": 100}`
 - `## User Flows` (fullstack): the main flow and any other flow requirements.md asks for, step by
   step: what the user does and sees. Name every control and message the steps use by its
   accessible role and exact text. For every action, say when the screen changes: at once (and what it
@@ -73,7 +81,11 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
     stored state afterwards).
 - `## Scaling`: behavior at the agreed load. Which component saturates first, and the fix (cache,
   replicas, batching, sharding, async work).
-- `## Deployment`: local run commands per service (a new Python service installs with plain `uv sync`; its
+- `## Deployment`: for each Python service one line `START <service>: <command>` with the exact command the README
+  will show, run from the service folder, e.g. `START api: uv run main.py`. The final check runs it in a clean copy
+  with the port in the environment variable `PORT` (`UVICORN_PORT` for the `uvicorn` command), so the app reads
+  `PORT` and the command has no fixed `--port`. It must work with the default settings, without a secret key.
+  Then the local run commands per service (a new Python service installs with plain `uv sync`; its
   dev tools are in `[dependency-groups] dev`); Docker (a Dockerfile per service plus
   `docker-compose.yml` with a healthcheck on every service, calling `127.0.0.1`, not `localhost`); Kubernetes manifests only if
   DEPLOY is k8s (namespace = the job id).
@@ -114,13 +126,28 @@ scope. First line `WORKPLAN: <title>`. Sections (job.py refuses the file if one 
   steps in build order, e.g. for a Python service: project setup, storage (schema and
   constraints, or the JSON file), endpoints, validation, health check, Dockerfile. Name the
   design.md sections and the `FM-n` each step implements.
+  **Parts of one service.** Split a service into tasks that are built at the same time (`### Task: <service>/<part>`,
+  e.g. `api/core` and `api/scoring`) only when each part is real work of its own (more than about 150 lines) and
+  they share no file, e.g. two scorers behind one interface. First fix that interface in design.md's Contract:
+  exact names, types and errors, so nobody has to wait for the other. For a bigger service, the usual split is by
+  layer: `<service>/api` (routes, validation, wiring), `<service>/logic` (the rules) and `<service>/storage`. One part owns `pyproject.toml` (list every
+  dependency in design.md) and the wiring. When in doubt, don't split. Not for an existing repo.
 - `## File ownership`: a table of `path or folder | owning task`. Every file belongs to exactly
-  one task, so parallel builders never edit the same file. Shared files (docker-compose.yml,
+  one task, so parallel builders never edit the same file. With parts, name files, not a folder that holds
+  another part's file (job.py checks). Shared files (docker-compose.yml,
   k8s/) have one named owner.
+- `## Test fixtures` (first version of a new project): two agents write the tests at the same time, so fix here what
+  they share: each fixture of `tests/conftest.py` (name, type, what it gives, the settings it uses) and each feature
+  tag. Both sides use exactly these. A fixture that only one file needs is defined in that file.
 - `## Interfaces`: what each task depends on from another one (endpoints, request and response
   shapes, environment variables, ports), pointing to the design.md section that defines it.
-- `## Order`: what runs first and what runs in parallel. Tests come first and become the baseline; then
-  all service tasks run in parallel against design.md.
+  **With parts, also the shared code itself**: a `python` block whose first line is `# file: <path from the workspace
+  root>`, e.g. `# file: app/interfaces.py`, with the models, `Protocol`s and errors the parts share, typed and
+  without logic. job.py checks that it parses and passes ruff, and puts it in place before the builders start; nobody
+  may change it during the build, and `mypy --strict` checks both sides against it. No part owns that file.
+- `## Order`: what runs first and what runs in parallel. In a new project the tests and all service tasks are
+  written at the same time, all from design.md, and meet at the gate: design.md must answer every question both
+  sides have (names, status codes, error bodies, settings). In an existing repo the tests come first.
 - `## Done criteria`: per task, the checks that prove it is done: which tests pass (by name or
   prefix, including the test for each `FM-n`) and which gate steps succeed.
 
@@ -141,6 +168,16 @@ These are the agent instructions the candidate shows the interviewer.
 - `CLAUDE.md`: contains the line `@AGENTS.md`. Create it if missing; if it exists without that
   line, add the line at the top and keep the rest.
 - If AGENTS.md exists, keep its content and add or update this job's section.
+
+## Draft (prompt says `DRAFT` or `DRAFT UPDATE`)
+
+`DRAFT`: the user hasn't answered yet. Take every recommended option in requirements.md as agreed and write the
+files as usual, in the draft folder the prompt names.
+
+`DRAFT UPDATE`: the plan is approved, and the files you wrote for the draft are in the project. Read
+`draft-changes.md`, then edit in place only what those changes touch in design.md, workplan.md, briefing.md and
+`docs/DESIGN.md`. Leave every other sentence as it is: the tests and the code are redone from the diff. If a change
+doesn't touch the design at all, change nothing.
 
 ## Rescan (prompt says `RESCAN`)
 

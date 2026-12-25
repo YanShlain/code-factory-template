@@ -6,6 +6,9 @@ Modes (run from the workspace root):
                                (and the full log in factory/jobs/<job>/). Exit 0 PASS, 1 FAIL,
                                2 BLOCKED (approved docs changed, test files changed since the
                                baseline, or no browser for the e2e tests; no checks.md is written).
+  checks.py --final <job>      Once, after the review (new projects): all tests with the slow ones, the start
+                               command in a clean copy, a short load check when speed has a target, and the
+                               reviewer's breaks.json. Writes rounds/N/final.md. Exit 0 PASS, 1 FAIL.
   checks.py --package <job>    Optional container check at stage "package": docker compose up --wait,
                                then down; plus kubectl apply + wait when the job asked for
                                Kubernetes. Writes rounds/N/package.md. Exit 0 PASS, 1 FAIL,
@@ -21,8 +24,8 @@ Modes (run from the workspace root):
   checks.py                    Legacy whole-project mode (ruff, mypy, pytest on src/ + tests/).
 
 Gate steps: files exist, test baseline, forbidden patterns, then per service:
-  python: uv sync, ruff, mypy --strict app tests, pytest, smoke boot (GET /healthz), contract fuzz
-          (schemathesis against /openapi.json: no 5xx, no hang)
+  python: uv sync, ruff, mypy --strict app tests, pytest without the slow tests, smoke boot (GET /healthz),
+          contract fuzz (schemathesis against /openapi.json: no 5xx, no hang)
   react:  npm ci|install, npm run typecheck, npm test, npm run build
 and, for a fullstack job, the browser tests against all services running together.
 
@@ -33,16 +36,22 @@ plus its optional smoke boot; only suppressions added by the job count as forbid
 
 from __future__ import annotations
 
+import http.client
+import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +61,7 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     CHECKS_FILE,
     CONFIG,
     SCRIPTS,
+    building,
     changed_docs,
     changed_tests,
     code_files,
@@ -62,19 +72,25 @@ from common import (  # noqa: E402  (scripts folder on sys.path first)
     is_existing,
     is_test_file,
     load_job,
+    load_target,
     manifest,
     manifest_sha,
     missing_entry,
     owner,
     pick_python,
+    read_breaks,
     round_dir,
     service_sha,
     services,
     source_sha,
+    start_command,
     state_dir,
     svc_dir,
+    test_ids,
     tests_sha,
     trace_problems,
+    walk_files,
+    workspace,
     write_file_list,
 )
 
@@ -138,6 +154,8 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
     uv = tool("uv")
     cache = state_dir(root, job["id"]) / ".mypy_cache"
     tmp = CONFIG["tmp_test_prefix"]  # temporary tests: pytest skips them too, unless run by file name
+    slow_file = state_dir(root, job["id"]) / f"slow-{label}.json"  # slow tests that nobody tagged
+    slow: list[str] = json.loads(slow_file.read_text(encoding="utf-8")) if slow_file.exists() else []
     for name, cmd, timeout in (
         ("uv sync", [uv, "sync", "--quiet"], None),
         ("ruff", [uv, "run", "--quiet", "ruff", "check", "--no-cache", "--select", CONFIG["ruff_select"],
@@ -145,15 +163,26 @@ def python_service_steps(root: Path, job: dict[str, Any], svc_dir: Path, label: 
                   "--extend-exclude", f".claude,factory,{tmp}*.py", "."], None),  # a root service holds the factory too
         ("mypy --strict", [uv, "run", "--quiet", "mypy", "--strict", "--cache-dir", str(cache),
                            "--exclude", rf"(^|[/\\]){tmp}[^/\\]*\.py$", "app", "tests"], None),
-        ("pytest", [uv, "run", "--quiet", "pytest", "tests", "-q", "--tb=short", "--strict-markers",
-                    "-p", "no:cacheprovider", "--durations=5"],
-         CONFIG["pytest_timeout_seconds"]),
+        # The happy path first: when it fails, the other failures are mostly the same problem again.
+        *[(name, [uv, "run", "--quiet", "pytest", "tests", "-q", "--tb=short", "--strict-markers",
+                  "-p", "no:cacheprovider", "--durations=10", "-m", "not slow", "-k", which,
+                  *[a for t in slow for a in ("--deselect", t)]], CONFIG["pytest_timeout_seconds"])
+          for name, which in (("pytest, happy path", "test_example_"),
+                              ("pytest, edge cases and risks", "not test_example_"))],
     ):
         started = time.monotonic()
         code, out = run(cmd, svc_dir, timeout)
+        if name.startswith("pytest") and code == 5:  # no such test here, or all of them are slow
+            code = 0
         steps.append(timed(f"{label}: {name}", code, out, started))
         if code != 0:
             break
+        if name.startswith("pytest"):  # not the setup time: it moves to the next test when one is left out
+            took = re.findall(r"^(\d+\.\d+)s call +(\S.*?)\s*$", out, re.M)
+            found = [t for secs, t in took if float(secs) > CONFIG["slow_test_seconds"]]
+            if found:
+                slow = sorted({*slow, *found})
+                slow_file.write_text(json.dumps(slow), encoding="utf-8")
     return steps
 
 
@@ -432,20 +461,28 @@ def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps
              f"TESTS_SHA: {tests_sha(root, job)}"]
     failed = [s for s in steps if not s[1]]
     # The service to fix. A browser test or a shared check names none: any service can be the cause.
-    where = [s["name"] for s in services(job) if failed and failed[0][0].startswith(f"{s['name']}: ")]
-    lines += [f"FAILED_IN: {n}" for n in where if name == "checks.md"] + [""]
+    where = [s["name"] for s in services(job) if any(n.startswith(f"{s['name']}: ") for n, _, _ in failed)]
+    lines += [f"FAILED_IN: {', '.join(where)}"] if where and name in ("checks.md", "final.md") else []
+    lines += [f"DISPUTE: {n.removeprefix(BROKEN)} - it still passes when what it protects is removed: {out}"
+              for n, ok, out in steps if not ok and n.startswith(BROKEN)] + [""]
     for step_name, passed, out in steps:
         extra = f" - {summary_line(out)}" if "pytest" in step_name and summary_line(out) else ""
         secs = f" ({TIMES[step_name]:.0f} s)" if step_name in TIMES else ""
         lines.append(f"- [{'x' if passed else ' '}] {step_name}{extra}{secs}")
-    budget = CONFIG["test_budget_seconds"]
-    slow = [f"{n}: {s:.0f} s" for n, s in TIMES.items() if re.search(r"pytest|: test$", n) and s > budget]
+    budget = job.get("limits", {}).get("seconds", CONFIG["test_budget_seconds"])
+    spent: dict[str, float] = {}  # a Python service has two pytest steps
+    for n, took in TIMES.items():
+        if re.search(r"pytest|: test$", n):
+            spent[n.split(",")[0]] = spent.get(n.split(",")[0], 0) + took
+    slow = [f"{n}: {s:.0f} s" for n, s in spent.items() if s > budget]
     if slow:
         lines += ["", f"## Over the test-time budget ({budget} s per test run)", *[f"- {x}" for x in slow]]
     if failed:
-        lines += ["", f"## Failure: {failed[0][0]}", "```", tail(failed[0][2]), "```"]
+        for step_name, _, out in failed:
+            lines += ["", f"## Failure: {step_name}", "```", tail(out), "```"]
     else:
         dur = [ln.strip() for _, _, o in steps for ln in o.splitlines() if re.match(r"^\d+\.\d+s (call|setup)", ln.strip())]
+        dur.sort(key=lambda ln: -float(ln.split("s ")[0]))  # there may be several pytest steps
         if dur:
             lines += ["", "## Slowest tests", "```", *dur[:8], "```"]
     rd = round_dir(root, job)
@@ -458,6 +495,237 @@ def write_report(root: Path, job: dict[str, Any], name: str, verdict: str, steps
     log.write_text("\n\n".join(f"===== {n} ({'ok' if p else 'FAIL'})\n{o}" for n, p, o in steps), encoding="utf-8")
     write_file_list(root, job["id"])
     return lines
+
+
+# ---------------------------------------------------------------- final (once, after the review)
+
+BROKEN = "broken on purpose: "  # + the test that must notice
+
+
+def clean_copy(root: Path, dst: Path) -> None:
+    """What a fresh clone would hold: no ignored files, no virtual environment, no data."""
+    git = shutil.which("git")
+    code, out = run([git, "ls-files", "-co", "--exclude-standard", "-z"], root) if git else (1, "")
+    files = [root / rel for rel in out.split("\0") if rel] if code == 0 else walk_files(root)
+    skip = (root / str(CONFIG["state_dir"]).split("/")[0], root / ".claude")
+    for p in files:
+        if p.is_file() and not any(s in p.parents for s in skip):
+            (dst / p.relative_to(root)).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst / p.relative_to(root))
+
+
+def start_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[Step]:
+    """Run the README's start command in a clean copy; while it runs, the load check if this service has one."""
+    command = start_command(root, job, svc) or "uv run uvicorn app.main:app"
+    name = f"{svc['name']}: `{command}` in a clean copy"
+    port = free_port()
+    env = {k: v for k, v in ENV.items() if k not in ("DATA_DIR", "VIRTUAL_ENV")}
+    env |= {"PORT": str(port), "UVICORN_PORT": str(port)}  # a fixed port may be in use on this machine
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        base, log = Path(tmp) / "copy", Path(tmp) / "server.log"
+        clean_copy(root, base)
+        cwd = base / svc.get("path", svc["name"])
+        code, out = run([tool("uv"), "sync", "--quiet"], cwd)
+        if code != 0:
+            return [(name, False, f"`uv sync` failed:\n{out}")]
+        with log.open("wb") as f:
+            proc = subprocess.Popen(resolve_cmd(shlex.split(command)), cwd=cwd, env=env, stdout=f,
+                                    stderr=subprocess.STDOUT)
+        try:
+            detail = wait_healthy(f"http://127.0.0.1:{port}/healthz", proc)
+            if detail:
+                return [(name, False, "it did not answer GET /healthz on the port in the environment variable PORT "
+                         f"(UVICORN_PORT for the uvicorn command): {detail}\n--- server log\n{read_tail(log, 20)}")]
+            steps: list[Step] = [(name, True, "")]
+            target = load_target(root, job)
+            if target and job.get("limits", {}).get("load") and target.get(
+                    "service", next(s["name"] for s in services(job) if s["type"] == "python")) == svc["name"]:
+                steps.append(load_step(svc, port, target))
+            return steps
+        finally:
+            kill_tree(proc)
+
+
+LOAD_VALUES = 250  # '{n}' in a load request goes from 1 to this
+
+
+def send_one(conn: http.client.HTTPConnection, request: dict[str, Any], n: int) -> int:
+    body = json.dumps(request["body"]).replace("{n}", str(n)) if "body" in request else None
+    conn.request(request["method"], request["path"].replace("{n}", str(n)), body, {"Content-Type": "application/json"})
+    res = conn.getresponse()
+    res.read()
+    return res.status
+
+
+def load_setup(port: int, requests: list[dict[str, Any]]) -> str:
+    """Create the data the load needs. Returns the first request that failed, or ''."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        for r in requests:
+            for n in range(1, LOAD_VALUES + 1 if "{n}" in json.dumps(r) else 2):
+                try:
+                    status = send_one(conn, r, n)
+                except (OSError, http.client.HTTPException) as e:
+                    return f"setup {r['method']} {r['path']}: {type(e).__name__}"
+                if status >= 400:
+                    return f"setup {r['method']} {r['path']}: HTTP {status}"
+    finally:
+        conn.close()
+    return ""
+
+
+def load_step(svc: dict[str, str], port: int, target: dict[str, Any]) -> Step:
+    """Send the agreed load for a few seconds. Errors fail, and so does less than half the agreed rate. Between
+    half and the full rate is only reported, because the client shares this machine with the service. '{n}' in
+    the path or body becomes 1 to 250. The 'setup' requests go first: once each, or once for every n."""
+    failed = load_setup(port, target.get("setup", []))
+    if failed:
+        return f"{svc['name']}: load check", False, f"{failed}; the load was not sent"
+    rate, seconds = target["per_second"], CONFIG["load_check_seconds"]
+    count, lock = itertools.count(), threading.Lock()
+    took: list[float] = []
+    errors: list[str] = []
+    begin = time.monotonic()
+
+    def client() -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        while True:
+            with lock:
+                i = next(count)
+            if i >= rate * seconds or time.monotonic() - begin > seconds:
+                return
+            time.sleep(max(0.0, begin + i / rate - time.monotonic()))
+            sent = time.monotonic()
+            try:
+                status = send_one(conn, target, i % LOAD_VALUES + 1)
+                if status >= 400:
+                    errors.append(f"HTTP {status}")
+            except (OSError, http.client.HTTPException) as e:
+                errors.append(type(e).__name__)
+                conn.close()
+            took.append(time.monotonic() - sent)
+
+    threads = [threading.Thread(target=client) for _ in range(min(32, rate))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    elapsed = max(time.monotonic() - begin, 0.001)
+    p95 = sorted(took)[int(len(took) * 0.95)] * 1000 if took else 0
+    seen = ", ".join(f"{errors.count(e)} x {e}" for e in sorted(set(errors))) or "none"
+    return (f"{svc['name']}: load check with {target['method']} {target['path']}, {len(took) / elapsed:.0f} of {rate} "
+            f"requests per second, p95 {p95:.0f} ms (client on the same machine)", not errors and len(took) / elapsed >= rate / 2,
+            f"errors: {seen}; fails on any error, or below half the agreed rate")
+
+
+@contextmanager
+def app_copy(d: Path) -> Iterator[Path]:
+    """A copy of a service folder, to break."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        for p in walk_files(d):
+            (Path(tmp) / p.relative_to(d)).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, Path(tmp) / p.relative_to(d))
+        yield Path(tmp)
+
+
+@contextmanager
+def broken_copy(root: Path, d: Path, tmp: Path, b: dict[str, str]) -> Iterator[None]:
+    """Remove one protection from the copy, and put it back."""
+    path = tmp / (root / b["file"]).resolve().relative_to(d.resolve())
+    good = path.read_bytes()
+    path.write_text(good.decode("utf-8").replace("\r\n", "\n").replace(b["old"], b["new"]), encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_bytes(good)
+
+
+def run_ids(d: Path, tmp: Path, ids: list[str]) -> tuple[int, str]:
+    return run([tool("uv"), "run", "--quiet", "--no-sync", "--project", str(d), "python", "-m", "pytest", "-q",
+                "--tb=line", "-p", "no:cacheprovider", *ids], tmp, CONFIG["pytest_timeout_seconds"])
+
+
+def misses(d: Path, tmp: Path, ids: list[str]) -> str:
+    """Why these tests don't prove a bug that is in the copy: they must fail every time. '' when they do."""
+    for k in range(1, CONFIG["proof_runs"] + 1):
+        code, out = run_ids(d, tmp, ids)
+        if code == 0:
+            return f"passed with the bug in the code (run {k} of {CONFIG['proof_runs']})"
+        if code != 124 and not (code == 1 and re.search(r"\d+ failed", out)):  # 124: it hung, so it noticed
+            return f"could not run, which proves nothing:\n{tail(out, 15)}"
+    return ""
+
+
+def prove(root: Path, job: dict[str, Any], red: list[str], broken: list[dict[str, str]]) -> list[str]:
+    """A new or changed test must notice its bug every time. red: tests of a bug that is still in the code.
+    broken: the code is right, so the bug is put back in a copy. Returns what is not proven."""
+    problems: list[str] = []
+    for svc in services(job):
+        d = svc_dir(root, job, svc)
+        ids = {n: i for n in [*red, *(b["test"] for b in broken)] if (i := test_ids(root, job, svc, n))}
+        mine = [b for b in broken if owner(root, job, root / b["file"]) == svc["name"] and b["test"] in ids]
+        if svc["type"] != "python" or not ids:
+            continue
+        code, out = run([tool("uv"), "sync", "--quiet"], d)
+        if code != 0:
+            return [f"`uv sync` failed in {svc['name']}:\n{tail(out, 15)}"]
+        with app_copy(d) as tmp:
+            problems += [f"{n} {why}" for n in red if n in ids and (why := misses(d, tmp, ids[n]))]
+            for b in mine:
+                code, out = run_ids(d, tmp, ids[b["test"]])
+                if code != 0:
+                    problems.append(f"{b['test']} fails on the correct code:\n{tail(out, 15)}")
+                    continue
+                with broken_copy(root, d, tmp, b):
+                    why = misses(d, tmp, ids[b["test"]])
+                if why:
+                    problems.append(f"{b['test']} {why}; the bug: {b['file']}: {b['old']!r} -> {b['new']!r}")
+    return problems
+
+
+def break_steps(root: Path, job: dict[str, Any], svc: dict[str, str]) -> list[Step]:
+    """Remove one protection at a time from a copy of the finished app and run only the test that must notice."""
+    broken, problem = read_breaks(root, job)
+    if problem:
+        return [(f"{svc['name']}: breaks.json", False, problem)]
+    d = svc_dir(root, job, svc)
+    mine = [b for b in broken if owner(root, job, root / b["file"]) == svc["name"]]
+    if not mine:
+        return []
+    steps: list[Step] = []
+    with app_copy(d) as tmp:
+        ids = sorted({i for b in mine for i in test_ids(root, job, svc, b["test"])})
+        code, out = run_ids(d, tmp, ids)
+        if code != 0:  # then a failure below would prove nothing
+            return [(f"{svc['name']}: tests of breaks.json in an unchanged copy", False, out)]
+        for b in mine:
+            with broken_copy(root, d, tmp, b):
+                code, out = run_ids(d, tmp, test_ids(root, job, svc, b["test"]))
+            # 1: the test failed, and 124: it hung, so the bug was noticed. Any other code: the app didn't load,
+            # which says nothing about the test, and no builder can fix it: report it and go on.
+            note = "" if code in (0, 1, 124) else " (proves nothing: the app no longer loads)"
+            steps.append((BROKEN + b["test"] + note, code != 0, f"{b['file']}: {b['old']!r} -> {b['new']!r}"))
+    return steps
+
+
+def cmd_final(job_id: str) -> None:
+    root = Path.cwd().resolve()
+    job = require(root, job_id, "final")
+    steps: list[Step] = []
+    for svc in services(job):
+        if svc["type"] != "python":
+            continue
+        started = time.monotonic()
+        code, out = run([tool("uv"), "run", "--quiet", "pytest", "tests", "-q", "--tb=short", "--strict-markers",
+                         "-p", "no:cacheprovider", "--durations=5"], svc_dir(root, job, svc),
+                        CONFIG["pytest_timeout_seconds"])
+        steps.append(timed(f"{svc['name']}: pytest with the slow tests", code, out, started))
+        steps += start_steps(root, job, svc)
+        if code == 0:
+            steps += break_steps(root, job, svc)
+    ok = all(s[1] for s in steps)
+    print("\n".join(write_report(root, job, "final.md", f"FINAL: {'PASS' if ok else 'FAIL'}", steps)))
+    sys.exit(0 if ok else 1)
 
 
 def require(root: Path, job_id: str, stage: str) -> dict[str, Any]:
@@ -601,6 +869,8 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
     named = service_from_transcript(data)
     mine = [named] if named in typed else typed
     for name in mine:
+        if job.get("groups", {}).get(name):
+            continue  # other builders are in the middle of their fixes; job.py checks this one's report
         build_md = docs_dir(root, job["id"]) / f"build-{name}.md"
         if build_md.exists() and build_md.read_text(encoding="utf-8").lstrip().startswith("STATUS: BLOCKED"):
             continue  # the builder is deliberately stopping to raise a dispute
@@ -611,7 +881,8 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
                   f"(never the tests) and finish again.\n{tail(out, 40)}", file=sys.stderr)
             sys.exit(2)
     before = job.get("gated_services", {})  # a builder that changed nothing owes no entry for another's change
-    changed = any(before.get(s["name"]) != service_sha(root, job, s) for s in services(job) if s["name"] in mine)
+    changed = any(before.get(s["name"]) != service_sha(root, job, s) for s in services(job)
+                  if s["name"] in mine and not job.get("groups", {}).get(s["name"]))
     no_entry = missing_entry(root, job) if changed else ""
     if no_entry:
         print(f"[code-factory gate] {no_entry}. Add it and finish again.", file=sys.stderr)
@@ -623,6 +894,13 @@ def cmd_hook(svc_type: str | None, data: dict[str, Any] | None = None) -> None:
 
 def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -> str | None:
     """Why a builder of one of these services may not write path (None: it may)."""
+    ws = workspace(root, job)
+    if job["stage"] == "tests" and docs_dir(root, job["id"]) not in path.parents:  # an early build
+        if ws not in path.parents:
+            return f"the tests are being written at the same time, so write code only in {ws}"
+        if path.relative_to(ws).as_posix() in job.get("interfaces", []):
+            return "the interface between the parts is fixed; describe the problem in your build file"
+        path = root / path.relative_to(ws)
     rel = path.relative_to(root)
     if rel.parts[:2] == (".claude", "worktrees") and len(rel.parts) > 3:  # same path in the main checkout
         path = root / Path(*rel.parts[3:])
@@ -630,8 +908,9 @@ def guard_reason(root: Path, job: dict[str, Any], path: Path, svcs: list[str]) -
     if path in [root / str(CONFIG["test_map"]), root / "docs/DESIGN.md"]:
         return "other agents keep it; describe the change in your build file"
     if dd in path.parents:
-        mine_too = [dd / ADJUSTMENTS, *[dd / f"build-{n}.md" for n in svcs]]
-        return None if path in mine_too else "the approved docs are locked"
+        report = path.parent == dd and path.name.endswith(".md") and any(
+            path.name.startswith(f"build-{n}.") for n in svcs)
+        return None if report or path == dd / ADJUSTMENTS else "the approved docs are locked"
     if root / str(CONFIG["state_dir"]).split("/")[0] in path.parents:
         return "the factory's state belongs to job.py"
     mine = owner(root, job, path)
@@ -680,8 +959,9 @@ def cmd_guard(svc_type: str, data: dict[str, Any] | None = None) -> None:
     command = data.get("tool_input", {}).get("command")
     if isinstance(command, str):
         ws = Path(data.get("cwd") or os.getcwd())
-        busy = any(json.loads(j.read_text(encoding="utf-8")).get("stage") == "build"
-                   for j in (ws / str(CONFIG["state_dir"])).glob("*/job.json"))
+        busy = any(building(json.loads(j.read_text(encoding="utf-8")))
+                   for base in (ws, *(ws / "factory" / "draft").glob("*"))
+                   for j in (base / str(CONFIG["state_dir"])).glob("*/job.json"))
         reason = shell_write_reason(command) if busy else None
         if reason:
             print(f"[code-factory guard] Not allowed: {reason}.", file=sys.stderr)
@@ -698,7 +978,7 @@ def cmd_guard(svc_type: str, data: dict[str, Any] | None = None) -> None:
         reason = "the factory's own files are off limits"
     root = next((p for p in path.parents if (p / str(CONFIG["state_dir"])).is_dir()), None)
     jobs = [j for p in (root / str(CONFIG["state_dir"])).glob("*/job.json")
-            if (j := json.loads(p.read_text(encoding="utf-8"))).get("stage") == "build"] if root else []
+            if building(j := json.loads(p.read_text(encoding="utf-8")))] if root else []
     if root and jobs and not reason:
         job = max(jobs, key=lambda j: j.get("updated", ""))
         typed = [s["name"] for s in services(job) if s["type"] == svc_type]
@@ -762,6 +1042,8 @@ def main() -> None:
         cmd_guard(args[1])
     elif args == ["--agent-hook"]:
         cmd_agent_hook()
+    elif len(args) == 2 and args[0] == "--final":
+        cmd_final(args[1])
     elif len(args) == 2 and args[0] == "--package":
         cmd_package(args[1])
     elif len(args) == 1 and not args[0].startswith("-"):

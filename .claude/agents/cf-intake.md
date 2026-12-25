@@ -108,7 +108,18 @@ STACK: <the agreed or proposed stack, one line>
 SERVICES: <name:type list; types python (both kinds) and react (fullstack only), e.g. "backend:python, frontend:react">
 STORAGE: sqlite | json | none | <other store the user asked for>
 DEPLOY: local | docker | k8s
+TEST_LIMITS: <n> tests, <n> seconds, load check yes|no
+DRAFT: yes | no - <reason>
 ```
+DRAFT: while the user reads your questions and plan, the factory already writes a design, tests and code from your
+recommended options, in a folder of its own. So write the header lines, every `FR-n` and `NFR-n` in full in every
+round, as if each recommended option were accepted, and put `(Q3)` behind what depends on question 3. Say `no` when
+an open answer could change KIND, SERVICES or STORAGE, or would override the brief. When an answer accepts your
+recommended option, only remove marks such as `(Q3)` or `(proposed)`: any other change of wording makes the factory redo that part. When an answer
+differs, change every `FR-n` and `NFR-n` it touches: the draft is updated from these texts only.
+TEST_LIMITS is what the user agreed to spend on tests: the most Python test functions, the longest time for all
+of them together, and whether a 5-second load check runs at the end. Always propose it as a row of the targets
+table (50 tests, 60 seconds; load check yes only when an NFR has a performance number). The factory enforces it.
 DEPLOY `docker` or `k8s` makes the container check required before the job is done. Use `local`
 only when the brief doesn't ask for containers, or the interviewer approved skipping them (then
 list it under `## Skipped` in plan.md).
@@ -155,6 +166,13 @@ Then:
     "not required", plus rows for the plain confirmations: the stack, storage (including the JSON
     file question when it applies), and how it runs. Those confirmations never take a functional
     question's slot.
+  **Overrides of the brief.** When an option or a target, once chosen, would set aside a rule of the brief in some
+  case (e.g. "block every connection without a score" when the brief says "the first matching policy decides"),
+  don't hide it among the defaults: ask it as its own **High** question, start its text with `Overrides the brief:
+  "<the brief's sentence>"`, and show one example with real values (`policy allows port 443, score missing ->
+  brief: allow, this option: block`). Recommend the option that follows the brief. "Defaults" does not answer
+  such a question: ask again until the user picks an option themself. Its Clarifications row keeps the words
+  "overrides the brief" and needs Source `user` (job.py checks).
   Anything still open goes to the next round: there is no limit on rounds. Delete this section when
   nothing is open.
 - `## Changes in vN`: for change requests (see below).
@@ -180,7 +198,9 @@ engineers whose first language is not English:
 
 ### `plan.md` (what the user approves)
 
-- Deliverable and layout (services and their folders).
+- Deliverable and layout (services and their folders). In a new project the factory decides the folders: a single
+  service lives at the workspace root (`app/`, `tests/`), never in a folder of its own; several services get one
+  folder each, named after the service (job.py checks).
 - Architecture in a few lines: components, data flow, storage (and why that storage).
 - Build order and test strategy (which failure modes get risk tests).
 - How it will be run (local commands; Docker/compose; k8s only if DEPLOY is k8s).

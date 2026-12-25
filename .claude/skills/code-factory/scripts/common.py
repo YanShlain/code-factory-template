@@ -19,6 +19,7 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -256,6 +257,102 @@ def trace_problems(root: Path, job: dict[str, Any]) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- early build
+# A new project's code is built while its tests are written, in <state>/workspace. job.py copies the
+# result to the workspace root once the tests are locked, so the tests are first seen failing without it.
+
+def workspace(root: Path, job: dict[str, Any]) -> Path:
+    return state_dir(root, job["id"]) / "workspace"
+
+
+def building(job: dict[str, Any]) -> bool:
+    """Builders are at work: in the build stage, or early, while the tests are written."""
+    return job.get("stage") == "build" or (job.get("stage") == "tests" and bool(job.get("early_build")))
+
+
+# ---------------------------------------------------------------- final check
+
+def start_command(root: Path, job: dict[str, Any], svc: dict[str, str]) -> str:
+    """The command that starts a service, from design.md's line 'START <service>: <command>'."""
+    return header_value(docs_dir(root, job["id"]) / "design.md", f"START {svc['name']}")
+
+
+def load_target(root: Path, job: dict[str, Any]) -> dict[str, Any] | None:
+    """design.md's 'LOAD: {...}' line: the request and the rate of the load check, and in 'setup' the requests that
+    first create the data it needs. None: there is no usable one."""
+    try:
+        data = json.loads(header_value(docs_dir(root, job["id"]) / "design.md", "LOAD") or "null")
+    except json.JSONDecodeError:
+        return None
+
+    def request(r: Any) -> bool:
+        return (isinstance(r, dict) and isinstance(r.get("method"), str)
+                and str(r.get("path", "")).startswith("/"))
+
+    good = (request(data) and isinstance(data.get("setup", []), list) and all(map(request, data.get("setup", [])))
+            and isinstance(data.get("per_second"), int) and data["per_second"] > 0
+            and data.get("service", services(job)[0]["name"]) in [s["name"] for s in services(job)])
+    return data if good else None
+
+
+def test_ids(root: Path, job: dict[str, Any], svc: dict[str, str], name: str) -> list[str]:
+    """The pytest ids, from the service folder, of the acceptance tests with this name."""
+    out: list[str] = []
+    for p in test_files(root, job):
+        if p.suffix != ".py" or owner(root, job, p) != svc["name"] or p in e2e_files(root, job):
+            continue
+        rel = p.resolve().relative_to(svc_dir(root, job, svc)).as_posix()
+        for n in ast.parse(p.read_text(encoding="utf-8")).body:
+            inner = [f"{n.name}::{m.name}" for m in n.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))] \
+                if isinstance(n, ast.ClassDef) else \
+                [n.name] if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+            out += [f"{rel}::{i}" for i in inner if i.split("::")[-1] == name]
+    return out
+
+
+def code_sha(root: Path, job: dict[str, Any]) -> str:
+    """Hash of the app without its tests."""
+    tests = {p.resolve() for p in test_files(root, job)}
+    return manifest_sha(manifest(root, [p for p in code_files(root, job) if p.resolve() not in tests]))
+
+
+def read_breaks(root: Path, job: dict[str, Any], new_tests: Collection[str] = ()) -> tuple[list[dict[str, str]], str]:
+    """The reviewer's rounds/N/breaks.json: protections to remove from a copy of the app, each with the test
+    that must notice. Returns the list and why it can't be used ('' when it can). new_tests may not exist yet."""
+    n = job["round"]
+    while job.get("test_only") and n > 1 and not (round_dir(root, job, n) / "breaks.json").exists():
+        n -= 1  # a round for tests only has no review: the last one's list still fits the code
+    path = round_dir(root, job, n) / "breaks.json"
+    if not path.exists():
+        return [], f"{path} is missing: the reviewer lists protections to break on purpose"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        return [], f"breaks.json is not valid JSON: {e}"
+    keys = ("file", "old", "new", "test")
+    if not (isinstance(data, list) and 0 < len(data) <= CONFIG["max_breaks"]
+            and all(isinstance(b, dict) and all(isinstance(b.get(k), str) for k in keys) for b in data)):
+        return [], f"breaks.json needs a list of 1 to {CONFIG['max_breaks']} objects with the texts {list(keys)}"
+    source = {p.resolve(): p for p in code_files(root, job)}
+    tests = set(test_files(root, job))
+    by_name = {s["name"]: s for s in services(job) if s["type"] == "python"}
+    for b in data:
+        p = source.get((root / b["file"]).resolve())
+        svc = by_name.get(owner(root, job, p) or "") if p else None
+        if p is None or svc is None or p in tests or p.suffix != ".py":
+            return [], f"breaks.json: '{b['file']}' is not a source file of a Python service"
+        text = p.read_text(encoding="utf-8")
+        if text.count(b["old"]) != 1 or b["old"] == b["new"]:
+            return [], f"breaks.json: 'old' must be in {b['file']} exactly once and differ from 'new': {b['old']!r}"
+        try:
+            ast.parse(text.replace(b["old"], b["new"]))
+        except SyntaxError as e:
+            return [], f"breaks.json: {b['file']} no longer parses with {b['new']!r}: {e}"
+        if b["test"] not in new_tests and not test_ids(root, job, svc, b["test"]):
+            return [], f"breaks.json: '{svc['name']}' has no test named '{b['test']}'"
+    return data, ""
+
+
 # ---------------------------------------------------------------- adjustments log
 # docs/<job>/ADJUSTMENTS.md: why each change after the first implementation was needed.
 
@@ -359,6 +456,7 @@ LOCKED_DOCS: dict[str, tuple[str, ...]] = {
     "spec": ("design.md", "workplan.md"),
     "tests": ("tests.md",),
     "rescan": ("requirements.md", "design.md"),
+    "report": ("design.md",),  # a fix may have made a sentence of it wrong
 }
 
 

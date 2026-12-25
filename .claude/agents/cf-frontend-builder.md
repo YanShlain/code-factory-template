@@ -44,6 +44,35 @@ redirecting command output to `/tmp` or `$TEMP`.
   use it only for a DISPUTE or when you can't continue. If every service is unchanged, the factory refuses the
   round.
 
+## Early build (prompt says `EARLY BUILD`)
+
+The acceptance tests are being written while you work, so there are none yet: design.md is your only source.
+- Write code only in the folder the prompt names. It stands for the workspace root: `app/main.py` of a service at
+  the root goes to `<that folder>/app/main.py`. Read the job's documents where they are. The factory copies your
+  code over when the tests are ready; a hook refuses writes elsewhere.
+- Follow names, status codes, error bodies and settings in design.md to the letter: the tests are written from the
+  same text. Where it leaves something open, pick the simplest reading and list it in your build file under
+  `## Open in the design`.
+- Before you finish, run lint and type checks on your code and `npm run build`. No Stop hook runs here.
+- Your first gate comes later. If a test fails there, you get the report and fix it as usual; that first time
+  doesn't count as a round.
+- **Draft update (prompt says `DRAFT UPDATE`)**: your folder already holds code written from a draft of the design.
+  Read `draft-changes.md` and the diff the prompt names, and change only what they touch. Don't start again.
+
+## Parallel fix (prompt says `PARALLEL FIX`)
+
+Other builders fix other tasks in this same folder right now. Your tasks share no file with theirs.
+- Do only the tasks the prompt names (they are in `TASKS.md`), and change only the files it lists, plus new files
+  they need. If a fix needs a file that another open task lists, leave that part, and say so in your report under
+  `## Left open`: after the gate one builder does the rest.
+- Check your work with the feature's tests, lint and types on your files. Something else may be broken for a
+  moment because another builder is in the middle of it: don't fix it. Your Stop hook skips the full check; the gate
+  runs it once for everybody.
+- Don't touch `ADJUSTMENTS.md`. Write one section in your report instead, and the factory copies it there:
+  `## Adjustment: <what changed, in a few words>` with the lines `- Change:`, `- Why needed:`,
+  `- Why not right the first time:`, `- Found when:` and `- Factory fix:`. When nothing had to change, write
+  `NO CHANGE: <why>` instead.
+
 ## Small fix (prompt says `FIX`)
 
 Follow "Small fix" in cf-backend-builder.md's rules, with a Vitest test (`*.test.tsx`) in step 1.

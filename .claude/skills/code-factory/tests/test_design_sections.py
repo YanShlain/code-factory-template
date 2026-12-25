@@ -32,10 +32,12 @@ def write_spec_job(root: Path, headings: list[str]) -> None:
            "difficulty": "easy", "layout": "new", "created": "2026-12-08T10:00:00", "history": [],
            "services": [{"name": "api", "type": "python", "path": "."}]}
     (root / "factory/jobs/j/job.json").write_text(json.dumps(job), encoding="utf-8")
-    (dd / "design.md").write_text("SPEC: j\n\n" + "\n\ntext\n\n".join(headings) + "\n", encoding="utf-8")
+    (dd / "design.md").write_text("SPEC: j\n\n" + "\n\ntext\n\n".join(headings) + "\nSTART api: uv run main.py\n",
+                                  encoding="utf-8")
     (dd / "briefing.md").write_text("briefing\n", encoding="utf-8")
     (dd / "workplan.md").write_text(
-        "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n",
+        "WORKPLAN: j\n\n" + "\n".join(CONFIG["workplan_headings"]) + "\n### Task: api\n### Task: tests\n"
+        "## Test fixtures\n",
         encoding="utf-8")
     (root / "docs/DESIGN.md").write_text("# Design decisions and trade-offs\n\n- x\n  - Chosen: x\n", encoding="utf-8")
     (root / "AGENTS.md").write_text("agents\n", encoding="utf-8")
@@ -104,3 +106,14 @@ def test_example_global_install_copies_the_checklists_and_arbiter(tmp_path: Path
     for domain in DOMAINS:
         assert (tmp_path / ".claude/skills/code-factory/checklists" / f"{domain}.md").exists()
     assert (tmp_path / ".claude/agents/cf-arbiter.md").exists()
+
+
+def test_risk_the_installed_factory_has_every_script_and_runs(tmp_path: Path) -> None:
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    subprocess.run([sys.executable, str(SKILL / "install-global.py")], capture_output=True, env=env, check=True)
+    scripts = tmp_path / ".claude/skills/code-factory/scripts"
+    for p in [*(SKILL / "scripts").glob("*.py"), *(SKILL / "scripts").glob("*.json")]:
+        assert (scripts / p.name).exists(), p.name
+    res = subprocess.run([sys.executable, str(scripts / "job.py"), "--root", str(tmp_path), "status"],
+                         capture_output=True, text=True, encoding="utf-8", check=False)  # job.py imports all the others
+    assert res.returncode == 0, res.stderr

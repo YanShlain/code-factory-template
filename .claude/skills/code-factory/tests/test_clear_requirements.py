@@ -16,6 +16,7 @@ STACK: Python
 SERVICES: api:python
 STORAGE: none
 DEPLOY: local
+TEST_LIMITS: 50 tests, 60 seconds, load check yes
 
 ## Brief trace
 | Brief sentence | Covered by |
