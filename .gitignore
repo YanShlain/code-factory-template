@@ -1,4 +1,5 @@
 # factory machine state and runtime data
+.factory/
 factory/
 data/
 

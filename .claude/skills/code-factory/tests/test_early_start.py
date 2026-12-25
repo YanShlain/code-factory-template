@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from factory import CONFIG, common, load, new_job, ok, refused, run, write, write_tests
+from factory import CONFIG, DECISIONS, PLAN, common, load, new_job, ok, refused, run, write, write_tests
 from test_clear_requirements import GOOD
 
-DRAFT = "factory/draft/j"
+DRAFT = ".factory/draft/j"
 OPEN = (GOOD.replace("DECISION: ACCEPT", "DECISION: NEEDS-INFO")
         + "\n## Questions\n### Functional\n1. **High** Which greeting?\n   - A. Hello (Recommended)\n")
 
@@ -30,9 +30,9 @@ def draft_next(root: Path) -> dict[str, Any]:
 def ws(tmp_path: Path) -> Path:
     """The user is reading intake's questions."""
     new_job(tmp_path, "needs-info", kind=None, services=[])
-    write(tmp_path, "docs/j/brief.md", "greet\n")
-    write(tmp_path, "docs/j/plan.md", "plan\n")
-    write(tmp_path, "docs/j/requirements.md", OPEN)
+    write(tmp_path, ".factory/docs/j/brief.md", "greet\n")
+    write(tmp_path, ".factory/docs/j/plan.md", PLAN)
+    write(tmp_path, ".factory/docs/j/requirements.md", OPEN)
     write(tmp_path, "README.md", "readme\n")
     write(tmp_path, "CLAUDE.md", "rules\n")
     return tmp_path
@@ -41,14 +41,14 @@ def ws(tmp_path: Path) -> Path:
 def design(root: Path) -> None:
     """The draft's spec writer is done."""
     d = root / DRAFT
-    write(d, "docs/j/design.md", "SPEC: j\n\n" + "\n".join(CONFIG["kinds"]["backend"]["spec_headings"])
+    write(d, ".factory/docs/j/design.md", "SPEC: j\n\n" + "\n".join(CONFIG["kinds"]["backend"]["spec_headings"])
           + "\nSTART api: uv run main.py\n"
           "LOAD: {\"method\": \"GET\", \"path\": \"/\", \"per_second\": 5}\n\n"
           "## Failure Modes\n- **FM-1**: empty name\n")
-    write(d, "docs/j/briefing.md", "b\n")
-    write(d, "docs/j/workplan.md", "WORKPLAN: j\n\n### Task: api\n### Task: tests\n\n## Test fixtures\n\n"
+    write(d, ".factory/docs/j/briefing.md", "b\n")
+    write(d, ".factory/docs/j/workplan.md", "WORKPLAN: j\n\n### Task: api\n### Task: tests\n\n## Test fixtures\n\n"
           + "\n".join(CONFIG["workplan_headings"]) + "\n")
-    write(d, "docs/DESIGN.md", "# Design decisions and trade-offs\n\n- **One process**.\n  - Chosen: x\n")
+    write(d, "docs/DESIGN.md", DECISIONS)
     write(d, "AGENTS.md", "a\n")
     write(d, "CLAUDE.md", "@AGENTS.md\nrules\n")
 
@@ -56,12 +56,12 @@ def design(root: Path) -> None:
 def written(root: Path) -> None:
     d = root / DRAFT
     write_tests(d, "example", "edge", "risk")
-    write(d, "docs/j/tests.md", "STATUS: READY\n")
-    write(d, "docs/TEST_MAP.md", "# Test map\n\n## j\n\n| Requirement | Feature | Tests |\n|---|---|---|\n"
+    write(d, ".factory/docs/j/tests.md", "STATUS: READY\n")
+    write(d, ".factory/TEST_MAP.md", "# Test map\n\n## j\n\n| Requirement | Feature | Tests |\n|---|---|---|\n"
           "| FR-1 | greeting | `test_example_x`, `test_edge_x` |\n| FM-1 | greeting | `test_risk_x` |\n")
-    write(d, "factory/jobs/j/workspace/app/main.py", "X = 1\n")
-    write(d, "factory/jobs/j/workspace/.venv/x.txt", "x\n")
-    write(d, "docs/j/build-api.md", "STATUS: READY\n")
+    write(d, ".factory/jobs/j/workspace/app/main.py", "X = 1\n")
+    write(d, ".factory/jobs/j/workspace/.venv/x.txt", "x\n")
+    write(d, ".factory/docs/j/build-api.md", "STATUS: READY\n")
 
 
 def drafted(root: Path) -> None:
@@ -73,8 +73,8 @@ def drafted(root: Path) -> None:
 
 def answer(root: Path, requirements: str = GOOD) -> None:
     """The user answered and intake wrote the final requirements."""
-    write(root, "docs/j/requirements.md", requirements)
-    write(root, "docs/DESIGN.md", "# Design decisions and trade-offs\n\n- **Greeting**.\n  - Chosen: Hello\n")
+    write(root, ".factory/docs/j/requirements.md", requirements)
+    write(root, "docs/DESIGN.md", DECISIONS.replace("One process.", "Greeting."))
     write(root, "a.txt", "defaults\n")
     ok(run(root, "answer", "j", "--file", str(root / "a.txt")))
     ok(run(root, "advance", "j", "approve-plan"))
@@ -88,7 +88,7 @@ def test_example_the_draft_starts_while_the_user_answers(ws: Path) -> None:
     assert step["subagent_type"] == "cf-spec-writer"
     assert "DRAFT" in step["prompt"] and str(ws / DRAFT) in step["prompt"]
     assert load(ws)["stage"] == "needs-info"  # the job itself still waits for the user
-    assert not (ws / "docs/j/design.md").exists()
+    assert not (ws / ".factory/docs/j/design.md").exists()
 
 
 def test_example_an_approved_plan_takes_the_draft_over(ws: Path) -> None:
@@ -101,7 +101,7 @@ def test_example_an_approved_plan_takes_the_draft_over(ws: Path) -> None:
     job = load(ws)
     assert job["stage"] == "tests"
     assert (ws / "tests/test_app.py").exists() and not (ws / "app").exists()
-    assert not list((ws / "factory/jobs/j/workspace").rglob(".venv"))
+    assert not list((ws / ".factory/jobs/j/workspace").rglob(".venv"))
     log = (ws / "docs/DESIGN.md").read_text(encoding="utf-8")
     assert "Greeting" in log and "One process" in log
     assert json.loads(ok(run(ws, "next", "j")))["action"] == "run"
@@ -113,21 +113,22 @@ def test_example_an_approved_plan_takes_the_draft_over(ws: Path) -> None:
 
 def test_example_a_changed_answer_updates_only_what_it_touches(ws: Path) -> None:
     drafted(ws)
+    write(ws, ".factory/docs/j/plan.md", PLAN.replace("\n### Risks", "| 4 | Leave | Says bye | 1 | FR-2 |\n\n### Risks"))
     answer(ws, GOOD.replace("**FR-1**", "**FR-2**: bye\n  - Works when: a\n  - Fails safely when: b\n"
                             "  - Edge cases: c\n- **FR-1**", 1))
     ok(run(ws, "approve", "j"))
     step = json.loads(ok(run(ws, "next", "j")))
     assert (step["stage"], step["subagent_type"]) == ("spec", "cf-spec-writer")
     assert "DRAFT UPDATE" in step["prompt"]
-    changes = (ws / "docs/j/draft-changes.md").read_text(encoding="utf-8")
+    changes = (ws / ".factory/docs/j/draft-changes.md").read_text(encoding="utf-8")
     assert "FR-2" in changes and "FR-1" not in changes
-    p = ws / "docs/j/design.md"
+    p = ws / ".factory/docs/j/design.md"
     p.write_text(p.read_text(encoding="utf-8") + "\nGoodbye.\n", encoding="utf-8")
     ok(run(ws, "advance", "j", "tests"))
     out = json.loads(ok(run(ws, "next", "j")))
     assert [a["subagent_type"] for a in out["agents"]] == ["cf-test-writer", "cf-backend-builder"]
     assert all("DRAFT UPDATE" in a["prompt"] and "design-changes.diff" in a["prompt"] for a in out["agents"])
-    assert (ws / "factory/jobs/j/workspace/app/main.py").exists()  # updated, not written again
+    assert (ws / ".factory/jobs/j/workspace/app/main.py").exists()  # updated, not written again
 
 
 def test_edge_a_change_that_leaves_the_design_as_it_is_keeps_the_written(ws: Path) -> None:
@@ -140,7 +141,7 @@ def test_edge_a_change_that_leaves_the_design_as_it_is_keeps_the_written(ws: Pat
 
 
 def test_risk_question_marks_and_spaces_are_not_a_change(ws: Path) -> None:
-    write(ws, "docs/j/requirements.md", OPEN.replace("Works when: ", "Works when:  (Q1, Q3) ", 1))
+    write(ws, ".factory/docs/j/requirements.md", OPEN.replace("Works when: ", "Works when:  (Q1, Q3) ", 1))
     drafted(ws)
     answer(ws)
     ok(run(ws, "approve", "j"))
@@ -163,12 +164,12 @@ def test_risk_an_answer_that_reshapes_the_app_drops_the_draft(ws: Path) -> None:
     answer(ws, GOOD.replace("SERVICES: api:python", "SERVICES: api:python, worker:python"))
     assert "dropped" in ok(run(ws, "approve", "j"))
     assert load(ws)["stage"] == "spec"
-    assert not (ws / "docs/j/design.md").exists()
+    assert not (ws / ".factory/docs/j/design.md").exists()
 
 
 def test_risk_approval_waits_for_the_draft_agents(ws: Path) -> None:
     drafted(ws)
-    (ws / DRAFT / "docs/j/build-api.md").unlink()
+    (ws / DRAFT / ".factory/docs/j/build-api.md").unlink()
     answer(ws)
     refused(run(ws, "approve", "j"), "build-api.md", "--drop-draft")
     assert load(ws)["stage"] == "approve-plan"
@@ -181,7 +182,7 @@ def test_risk_approval_waits_for_the_draft_agents(ws: Path) -> None:
     ("DECISION: NEEDS-INFO", "DECISION: NEEDS-INFO\nDRAFT: no - storage is open", "storage is open"),
 ])
 def test_risk_some_questions_must_be_answered_first(ws: Path, old: str, new: str, word: str) -> None:
-    write(ws, "docs/j/requirements.md", OPEN.replace(old, new))
+    write(ws, ".factory/docs/j/requirements.md", OPEN.replace(old, new))
     refused(run(ws, "draft", "j"), word)
     assert "draft" not in json.loads(ok(run(ws, "next", "j")))
 
@@ -197,13 +198,13 @@ def test_edge_a_user_edit_of_claude_md_is_kept(ws: Path) -> None:
 def test_edge_the_two_halves_of_the_tests_are_joined_when_the_draft_is_taken_over(ws: Path) -> None:
     drafted(ws)
     d = ws / DRAFT
-    (d / "docs/j/tests.md").unlink()
-    (d / "docs/TEST_MAP.md").unlink()
+    (d / ".factory/docs/j/tests.md").unlink()
+    (d / ".factory/TEST_MAP.md").unlink()
     head = "STATUS: READY\n\n## Map\n\n| Requirement | Feature | Tests |\n|---|---|---|\n"
-    write(d, "docs/j/tests-happy.md", head + "| FR-1 | greeting | `test_example_x` |\n")
+    write(d, ".factory/docs/j/tests-happy.md", head + "| FR-1 | greeting | `test_example_x` |\n")
     answer(ws)
     refused(run(ws, "approve", "j"), "tests-negative.md")
-    write(d, "docs/j/tests-negative.md",
+    write(d, ".factory/docs/j/tests-negative.md",
           head + "| FR-1 | greeting | `test_edge_x` |\n| FM-1 | greeting | `test_risk_x` |\n")
     ok(run(ws, "approve", "j"))
     ok(run(ws, "advance", "j", "build"))
@@ -212,14 +213,14 @@ def test_edge_the_two_halves_of_the_tests_are_joined_when_the_draft_is_taken_ove
 
 def test_risk_the_timeline_tells_waiting_for_the_user_from_waiting_for_the_draft(ws: Path) -> None:
     drafted(ws)
-    report = ws / DRAFT / "docs/j/build-api.md"
+    report = ws / DRAFT / ".factory/docs/j/build-api.md"
     report.unlink()
     answer(ws)
     refused(run(ws, "approve", "j"), "approval is noted")
     noted = load(ws)["approved_at"]
     refused(run(ws, "approve", "j"), "build-api.md")
     assert load(ws)["approved_at"] == noted  # the first time counts
-    write(ws, f"{DRAFT}/docs/j/build-api.md", "STATUS: READY\n")
+    write(ws, f"{DRAFT}/.factory/docs/j/build-api.md", "STATUS: READY\n")
     done = dt.datetime.fromisoformat(noted) + dt.timedelta(minutes=7)
     os.utime(report, (done.timestamp(), done.timestamp()))
     ok(run(ws, "approve", "j"))
@@ -228,13 +229,13 @@ def test_risk_the_timeline_tells_waiting_for_the_user_from_waiting_for_the_draft
     assert steps[-3:] == [("approve-plan", "draft"), ("draft", "spec"), ("spec", "tests")]
     assert job["history"][-3]["at"] == noted and "approved_at" not in job
     assert job["draft_times"]["ready"] == done.isoformat()  # the last report, not the end of the design
-    text = (ws / "docs/j/progress.md").read_text(encoding="utf-8")
+    text = (ws / ".factory/docs/j/progress.md").read_text(encoding="utf-8")
     assert "**Draft (design, tests and code):**" in text and f"to {done:%H:%M:%S}" in text
 
 
 def test_edge_a_changed_answer_forgets_the_noted_approval(ws: Path) -> None:
     drafted(ws)
-    (ws / DRAFT / "docs/j/build-api.md").unlink()
+    (ws / DRAFT / ".factory/docs/j/build-api.md").unlink()
     answer(ws)
     refused(run(ws, "approve", "j"), "approval is noted")
     answer(ws)
@@ -243,7 +244,7 @@ def test_edge_a_changed_answer_forgets_the_noted_approval(ws: Path) -> None:
 
 def test_edge_an_existing_repo_has_no_draft(tmp_path: Path) -> None:
     new_job(tmp_path, "approve-plan", layout="existing")
-    write(tmp_path, "docs/j/requirements.md", GOOD)
+    write(tmp_path, ".factory/docs/j/requirements.md", GOOD)
     refused(run(tmp_path, "draft", "j"), "new project")
 
 

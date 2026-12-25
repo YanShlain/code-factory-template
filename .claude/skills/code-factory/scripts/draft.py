@@ -1,6 +1,6 @@
 """The draft: design, tests and code written from intake's recommended answers while the user still answers.
 
-It lives in its own workspace, factory/draft/<job>, and the project gets nothing from it before the approval.
+It lives in its own workspace, .factory/draft/<job>, and the project gets nothing from it before the approval.
 Here: when a draft makes sense, and what the approved requirements changed in it. job.py does the moves.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import testlist
 from common import header_value, items
 
 SHAPE = ("KIND", "SERVICES", "STORAGE")  # a change here makes it another app
@@ -16,7 +17,7 @@ DETAILS = ("STACK", "DEPLOY", "TEST_LIMITS")
 
 
 def draft_root(root: Path, job_id: str) -> Path:
-    return root / "factory" / "draft" / job_id
+    return root / ".factory" / "draft" / job_id
 
 
 def refusal(req: Path) -> str:
@@ -44,8 +45,11 @@ def reshaped(old: Path, new: Path) -> list[str]:
 
 def changes(old: Path, new: Path) -> str:
     """What the approved requirements say differently, as text for the agents ('' when nothing does)."""
-    before = {**{k: header_value(old, k) for k in DETAILS}, **items(old, "FR"), **items(old, "NFR")}
-    after = {**{k: header_value(new, k) for k in DETAILS}, **items(new, "FR"), **items(new, "NFR")}
+    def said(req: Path) -> dict[str, str]:
+        tests = {f"TC-{r['n']}": f"{r['name']}: {r['checks']} ({r['cases']} cases, {r['covers']})"
+                 for r in testlist.rows(req.with_name("plan.md"))}
+        return {**{k: header_value(req, k) for k in DETAILS}, **items(req, "FR"), **items(req, "NFR"), **tests}
+    before, after = said(old), said(new)
     return "\n".join(f"## {k}\n\nDraft:\n\n{before.get(k, '').strip() or '(not there)'}\n\nApproved:\n\n"
                      f"{after.get(k, '').strip() or '(removed)'}\n"
                      for k in dict.fromkeys([*before, *after])
@@ -53,11 +57,9 @@ def changes(old: Path, new: Path) -> str:
 
 
 def merged_decisions(base: str, mine: str, drafted: str) -> str:
-    """docs/DESIGN.md with intake's entries and the ones the draft's spec writer added."""
+    """The design decisions with intake's entries and the ones the draft's spec writer added."""
     def entries(text: str) -> list[str]:
         return [e.rstrip() for e in re.split(r"^(?=- )", text, flags=re.M)[1:]]
-    if not mine.strip():
-        return drafted
     known = {e.splitlines()[0] for e in [*entries(base), *entries(mine)]}
     new = [e for e in entries(drafted) if e.splitlines()[0] not in known]
-    return "\n".join([mine.rstrip(), *new]) + "\n"
+    return "\n".join([*entries(mine), *new])

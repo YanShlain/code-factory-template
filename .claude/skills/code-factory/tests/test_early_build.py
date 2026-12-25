@@ -8,9 +8,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from factory import CHECKS, CONFIG, at_tests, load, next_action, ok, refused, run, set_job, write
+from factory import DECISIONS, CHECKS, CONFIG, at_tests, load, next_action, ok, refused, run, set_job, write
 
-WORK = "factory/jobs/j/workspace"
+WORK = ".factory/jobs/j/workspace"
 
 
 def spec(root: Path, tasks: str = "### Task: api\n", owners: str = "") -> None:
@@ -20,16 +20,16 @@ def spec(root: Path, tasks: str = "### Task: api\n", owners: str = "") -> None:
     tests = {p: p.read_text(encoding="utf-8") for p in (root / "tests").glob("*.py")}
     for p in tests:
         p.unlink()
-    (root / "docs/j/tests.md").unlink()
-    write(root, "docs/j/design.md", "SPEC: j\n\n" + "\n".join(CONFIG["kinds"]["backend"]["spec_headings"])
+    (root / ".factory/docs/j/tests.md").unlink()
+    write(root, ".factory/docs/j/design.md", "SPEC: j\n\n" + "\n".join(CONFIG["kinds"]["backend"]["spec_headings"])
           + "\nSTART api: uv run main.py\n\n## Failure Modes\n- **FM-1**: empty name\n")
-    write(root, "docs/j/briefing.md", "b\n")
+    write(root, ".factory/docs/j/briefing.md", "b\n")
     heads = [h for h in CONFIG["workplan_headings"] if h not in ("## Tasks", "## File ownership", "## Interfaces")]
     code = "```python\n# file: app/interfaces.py\nX: int = 1\n```\n" if "api/" in tasks else ""
-    write(root, "docs/j/workplan.md", f"WORKPLAN: j\n\n## Tasks\n{tasks}### Task: tests\n\n## File ownership\n"
+    write(root, ".factory/docs/j/workplan.md", f"WORKPLAN: j\n\n## Tasks\n{tasks}### Task: tests\n\n## File ownership\n"
           f"| Path | Task |\n|---|---|\n| `tests/` | tests |\n{owners}\n## Test fixtures\n\n"
           f"## Interfaces\n{code}\n" + "\n".join(heads) + "\n")
-    write(root, "docs/DESIGN.md", "# Design decisions and trade-offs\n\n- x\n  - Chosen: x\n")
+    write(root, "docs/DESIGN.md", DECISIONS)
     write(root, "AGENTS.md", "a\n")
     write(root, "CLAUDE.md", "@AGENTS.md\n")
 
@@ -37,7 +37,7 @@ def spec(root: Path, tasks: str = "### Task: api\n", owners: str = "") -> None:
 def ready_tests(root: Path) -> None:
     from factory import write_tests
     write_tests(root, "example", "edge", "risk")
-    write(root, "docs/j/tests.md", "STATUS: READY\n")
+    write(root, ".factory/docs/j/tests.md", "STATUS: READY\n")
 
 
 @pytest.fixture
@@ -68,7 +68,7 @@ def test_example_the_code_arrives_with_the_tests_and_goes_to_the_gate(ws: Path) 
     write(ws, f"{WORK}/tests/test_app.py", "cheat\n")
     write(ws, f"{WORK}/.venv/x.txt", "no\n")
     (ws / WORK / "pyproject.toml").unlink()
-    write(ws, "docs/j/build-api.md", "STATUS: READY\n")
+    write(ws, ".factory/docs/j/build-api.md", "STATUS: READY\n")
     ready_tests(ws)
     ok(run(ws, "advance", "j", "build"))
     assert load(ws)["stage"] == "gate"
@@ -87,7 +87,7 @@ def test_risk_the_stage_waits_for_every_builder(ws: Path) -> None:
 def test_risk_an_edit_by_the_user_is_not_overwritten(ws: Path) -> None:
     write(ws, f"{WORK}/pyproject.toml", "[project]\n# builder\n")
     write(ws, "pyproject.toml", "[project]\n# user\n")
-    write(ws, "docs/j/build-api.md", "STATUS: READY\n")
+    write(ws, ".factory/docs/j/build-api.md", "STATUS: READY\n")
     ready_tests(ws)
     refused(run(ws, "advance", "j", "build"), "pyproject.toml")
     assert "# user" in (ws / "pyproject.toml").read_text(encoding="utf-8")
@@ -95,20 +95,20 @@ def test_risk_an_edit_by_the_user_is_not_overwritten(ws: Path) -> None:
 
 def test_edge_a_blocked_builder_goes_to_the_user_and_keeps_its_code(ws: Path) -> None:
     write(ws, f"{WORK}/app/main.py", "X = 1\n")
-    write(ws, "docs/j/build-api.md", "STATUS: BLOCKED\nno rule for empty names\n")
+    write(ws, ".factory/docs/j/build-api.md", "STATUS: BLOCKED\nno rule for empty names\n")
     ready_tests(ws)
     ok(run(ws, "advance", "j", "build"))
     assert load(ws)["stage"] == "needs-human"
-    assert "empty names" in (ws / "docs/j/decision.md").read_text(encoding="utf-8")
+    assert "empty names" in (ws / ".factory/docs/j/decision.md").read_text(encoding="utf-8")
     assert (ws / "app/main.py").exists()
 
 
 def test_example_the_first_run_of_the_tests_costs_no_round(ws: Path) -> None:
     write(ws, f"{WORK}/app/main.py", "X = 1\n")
-    write(ws, "docs/j/build-api.md", "STATUS: READY\n")
+    write(ws, ".factory/docs/j/build-api.md", "STATUS: READY\n")
     ready_tests(ws)
     ok(run(ws, "advance", "j", "build"))
-    write(ws, "docs/j/rounds/1/checks.md", "GATE: FAIL\nFAILED_IN: api\n")
+    write(ws, ".factory/docs/j/rounds/1/checks.md", "GATE: FAIL\nFAILED_IN: api\n")
     ok(run(ws, "advance", "j", "build"))
     job = load(ws)
     assert (job["stage"], job["round_base"]) == ("build", 1)
@@ -118,7 +118,7 @@ def test_example_the_first_run_of_the_tests_costs_no_round(ws: Path) -> None:
 def test_edge_an_existing_repo_builds_after_the_tests(tmp_path: Path) -> None:
     spec(tmp_path)
     set_job(tmp_path, layout="existing")
-    write(tmp_path, "docs/j/checks.json",
+    write(tmp_path, ".factory/docs/j/checks.json",
           json.dumps({"services": {"api": {"steps": [{"name": "t", "cmd": ["pytest"]}]}}}))
     ok(run(tmp_path, "advance", "j", "tests"))
     assert next_action(tmp_path)["subagent_type"] == "cf-test-writer"
@@ -132,9 +132,9 @@ def guard(root: Path, rel: str, **tool: str) -> int:
 
 
 def test_risk_an_early_builder_writes_only_in_its_own_folder(ws: Path) -> None:
-    for rel in (f"{WORK}/app/main.py", f"{WORK}/main.py", "docs/j/build-api.md", "docs/j/build-api.scoring.md"):
+    for rel in (f"{WORK}/app/main.py", f"{WORK}/main.py", ".factory/docs/j/build-api.md", ".factory/docs/j/build-api.scoring.md"):
         assert guard(ws, rel) == 0, rel
-    for rel in ("app/main.py", "tests/test_app.py", f"{WORK}/tests/test_app.py", "docs/j/design.md"):
+    for rel in ("app/main.py", "tests/test_app.py", f"{WORK}/tests/test_app.py", ".factory/docs/j/design.md"):
         assert guard(ws, rel) == 2, rel
     assert guard(ws, "", command="sed -i s/a/b/ app/main.py") == 2
 
@@ -151,10 +151,10 @@ def test_example_a_service_can_be_built_in_parts(tmp_path: Path) -> None:
     assert len(prompts) == 2
     assert "Part: core" in prompts[0] and "build-api.core.md" in prompts[0]
     assert "Part: scoring" in prompts[1]
-    write(tmp_path, "docs/j/build-api.core.md", "STATUS: READY\n")
+    write(tmp_path, ".factory/docs/j/build-api.core.md", "STATUS: READY\n")
     ready_tests(tmp_path)
     refused(run(tmp_path, "advance", "j", "build"), "build-api.scoring.md")
-    write(tmp_path, "docs/j/build-api.scoring.md", "STATUS: READY\n")
+    write(tmp_path, ".factory/docs/j/build-api.scoring.md", "STATUS: READY\n")
     ok(run(tmp_path, "advance", "j", "build"))
     assert load(tmp_path)["stage"] == "gate"
 

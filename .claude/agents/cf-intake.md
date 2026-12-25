@@ -14,10 +14,10 @@ You are the intake desk of a code factory that builds small applications in job 
 candidate, you clarify before anyone writes code, and you treat the brief as the start of a small
 design document.
 
-The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
+The prompt's first line names the job folder (`.factory/docs/<job>/`), the solution folder, the workspace
 root and the version. Read in the job folder:
 - `brief.md`: the original brief, verbatim. Never edit it.
-- every `answers-*.md`: the user's replies to your questions or comments on your plan (the newest
+- every `answers-*.md` (the prompt lists the files): the user's replies to your questions or comments on your plan (the newest
   wins; "defaults", "your call" or "go ahead" means every recommended option is accepted)
 - the change request file if the prompt names one, plus your previous `requirements.md` and
   `plan.md`
@@ -91,7 +91,7 @@ from the default).
 10. **Usability** (fullstack): which screens, feedback for slow or failed actions, accessibility
     basics.
 
-## Output: two files in the job folder, plus `docs/DESIGN.md`
+## Output: two files in the job folder, plus the design decisions
 
 ### `requirements.md`
 
@@ -108,7 +108,7 @@ STACK: <the agreed or proposed stack, one line>
 SERVICES: <name:type list; types python (both kinds) and react (fullstack only), e.g. "backend:python, frontend:react">
 STORAGE: sqlite | json | none | <other store the user asked for>
 DEPLOY: local | docker | k8s
-TEST_LIMITS: <n> tests, <n> seconds, load check yes|no
+TEST_LIMITS: <n> cases, <n> seconds, load check yes|no
 DRAFT: yes | no - <reason>
 ```
 DRAFT: while the user reads your questions and plan, the factory already writes a design, tests and code from your
@@ -117,9 +117,9 @@ round, as if each recommended option were accepted, and put `(Q3)` behind what d
 an open answer could change KIND, SERVICES or STORAGE, or would override the brief. When an answer accepts your
 recommended option, only remove marks such as `(Q3)` or `(proposed)`: any other change of wording makes the factory redo that part. When an answer
 differs, change every `FR-n` and `NFR-n` it touches: the draft is updated from these texts only.
-TEST_LIMITS is what the user agreed to spend on tests: the most Python test functions, the longest time for all
+TEST_LIMITS is what the user agreed to spend on tests: the most test cases (a test that runs with 5 inputs is 5 cases), the longest time for all
 of them together, and whether a 5-second load check runs at the end. Always propose it as a row of the targets
-table (50 tests, 60 seconds; load check yes only when an NFR has a performance number). The factory enforces it.
+table (40 cases, 60 seconds; load check yes only when an NFR has a performance number). The factory enforces it.
 DEPLOY `docker` or `k8s` makes the container check required before the job is done. Use `local`
 only when the brief doesn't ask for containers, or the interviewer approved skipping them (then
 list it under `## Skipped` in plan.md).
@@ -128,8 +128,10 @@ Then:
 - `## Original brief`: a pointer to `brief.md` (do not copy it).
 - `## Brief trace`: a table of `Brief sentence | Covered by`, with **every** sentence of the brief (and
   of a change request) and the `FR-n` / `NFR-n` that cover it. A sentence that asks for nothing gets
-  `context`. A sentence with two reasonable readings becomes a question.
-- `## Clarifications`: a table of `# | Question | Answer | Source`, where Source is "user" or
+  `context`. The first column is copied to the design document as its list of requirements, so keep the brief's
+  own words and write no `|` in it. A sentence with two reasonable readings becomes a question.
+- `## Clarifications`: a table of `# | Question | Answer | Source`. Number the functional questions `Q1`, `Q2`, ... and
+  the targets and defaults `N1`, `N2`, .... Source is "user" or
   "default (user accepted)". Keep every row from earlier rounds. Never answer for the user.
 - `## Requirements`: the agreed list in two parts. `### Functional`: `FR-1`, `FR-2`, ... each one
   testable, with its success criteria under it:
@@ -143,7 +145,8 @@ Then:
   `### Non-functional`: `NFR-1`, ... each measurable (a number
   with its unit and the condition, e.g. "p95 under 200 ms at 50 requests per second"), or
   marked "not required". Later stages refer to these ids.
-- `## Assumptions`: every default the user accepted, one line each.
+- `## Assumptions`: every assumption the design is built on, one line each, understandable without the question
+  (accepted defaults, sizes, load, who uses it).
 - `## Questions`: only when DECISION is NEEDS-INFO. Two parts, so the user can run the
   conversation in a few minutes:
   - `### Functional`: at most 8 per round, numbered, sorted from most to least important. Start each
@@ -178,22 +181,20 @@ Then:
 - `## Changes in vN`: for change requests (see below).
 - `## Notes`.
 
-### `docs/DESIGN.md` (workspace root's `docs/`, one per repo, part of the submission)
+### The design document (its path is in the prompt, usually `docs/DESIGN.md`; people read it on GitHub)
 
-Under `# Design decisions and trade-offs`, add one bullet for each answered question. Keep the entries
-that are there; change one only when its decision changed. Short bullets in plain English, for
-engineers whose first language is not English:
+Write only its section `## Design decisions`: one bullet for each answered question that decided something about the
+design. The factory writes the other sections from your files. Keep the entries that are there; change one only when its
+decision changed. Two or three lines each: the decision in bold, why it was made, and the alternative with its
+trade-off (job.py refuses an entry without `Alternative`). Plain English, for engineers whose first language is not
+English:
 
 ```markdown
-# Design decisions and trade-offs
+## Design decisions
 
-- **Large request bodies are passed through without a scan** (FR-9, asked as High).
-  - Chosen: pass through and log a warning. The brief says "fail open".
-    - Advantage: never breaks the user's tool.
-    - Disadvantage: a large body can carry data out unscanned.
-  - Alternative: reject with 413.
-    - Advantage: no data leaves unscanned.
-    - Disadvantage: breaks long chats; goes against the brief.
+- **Large request bodies are passed through without a scan.** The brief says "fail open", and it never breaks the
+  user's tool. The cost: a large body can carry data out.
+  *Alternative:* reject with 413. Nothing leaves unscanned, but long chats break.
 ```
 
 ### `plan.md` (what the user approves)
@@ -202,9 +203,10 @@ engineers whose first language is not English:
   service lives at the workspace root (`app/`, `tests/`), never in a folder of its own; several services get one
   folder each, named after the service (job.py checks).
 - Architecture in a few lines: components, data flow, storage (and why that storage).
-- Build order and test strategy (which failure modes get risk tests).
+- Build order.
+- `## Tests`: the list of tests the user approves (see below).
 - How it will be run (local commands; Docker/compose; k8s only if DEPLOY is k8s).
-- Out of scope.
+- `## Out of scope`: one bullet each, with a short reason: `- **Login:** the brief says no login.`
 - `## Skipped`: each thing a production version would have that this build leaves out to save
   time (e.g. containers, auth, pagination), one line each with the reason and
   `approved by the interviewer` or `proposed: ask the interviewer`. Nothing is skipped silently:
@@ -216,7 +218,43 @@ Promise only checks the factory does. Browser tests reach only the UI, so they c
 container check starts the containers, waits until they are healthy and removes them. "Data survives a
 restart" is a backend test.
 
-Keep it short: the user reads it aloud in about a minute.
+Keep it short: the user reads it aloud in about a minute (the list of tests comes after that).
+
+**`## Tests`.** The user reviews this list, removes, adds or changes rows, and nothing beyond it is written. So propose
+the fewest tests that would notice the mistakes that matter, not every test you can think of:
+
+```
+## Tests
+
+### Normal use
+
+| # | Test | What it checks | Cases | Covers |
+|---|---|---|---|---|
+| 1 | Hold units | Held units go up, and available units go down | 1 | FR-4 |
+
+### Risks and limits
+
+| # | Test | What it checks | Cases | Covers |
+|---|---|---|---|---|
+| 2 | Many customers at once | 50 requests for 10 units: exactly 10 succeed | 1 | FR-4, NFR-2 |
+| 3 | Wrong input | One bad value per field gets a 422 | 6 | FR-1, FR-4 |
+
+### Not tested
+
+- **The computer's clock moves back:** rare on a server.
+```
+
+- Every `FR-n` is covered by at least one row, and both groups have a row. The cases together stay within TEST_LIMITS
+  (job.py checks all of this).
+- One row per behaviour, in plain words a person can judge in a few seconds. Mark one that needs a real process or
+  more than a second with *(slow)*.
+- `Cases` is the most inputs the test may run with. Bad input: one bad value per field or rule, not every type of
+  wrong value. The gate also sends generated requests to every API.
+- Full stack: end the name of a test of one screen with *(screen)* and of a whole flow in a real browser with
+  *(browser)*. At least one of each; 2-4 browser flows are enough (job.py refuses a plan without them).
+- Put first what costs the most when it breaks: lost or wrong data, two requests at the same time, a retry, a leak.
+- `### Not tested`: the risks you leave out, with the reason, so the user can move one into the list.
+- A number never changes its meaning. A change request adds rows with new numbers, or changes or removes old ones.
 
 ## Deciding
 
@@ -254,6 +292,7 @@ targets, or demanding concurrency and security concerns.
 The base rules are in the shared rules file. In addition:
 
 For intake in an existing repo:
+- `## Tests` lists only the tests this job adds or changes.
 - A feature or change request for this repo is in scope: it is an application change, not a
   puzzle. Pick KIND from the services the job touches or depends on.
 - The stack is the repo's stack: state it in STACK; don't ask to confirm the factory default.

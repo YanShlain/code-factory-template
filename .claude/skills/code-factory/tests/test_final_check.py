@@ -29,19 +29,19 @@ BREAK = {"file": "app/main.py", "old": "X = 1", "new": "X = 2", "test": "test_ri
 
 
 def breaks(root: Path, *items: dict[str, str]) -> None:
-    write(root, f"docs/j/rounds/{load(root)['round']}/breaks.json", json.dumps(items))
+    write(root, f".factory/docs/j/rounds/{load(root)['round']}/breaks.json", json.dumps(items))
 
 
 def final_report(root: Path, text: str) -> None:
     sha = common.source_sha(root, load(root))
-    write(root, f"docs/j/rounds/{load(root)['round']}/final.md", f"{text}\nSOURCE_SHA: {sha}\n")
+    write(root, f".factory/docs/j/rounds/{load(root)['round']}/final.md", f"{text}\nSOURCE_SHA: {sha}\n")
 
 
 @pytest.fixture
 def ws(tmp_path: Path) -> Path:
     finished(tmp_path, "review")
-    write(tmp_path, "docs/j/build-api.md", "STATUS: READY\n")
-    write(tmp_path, "docs/j/rounds/1/review.md", REVIEW)
+    write(tmp_path, ".factory/docs/j/build-api.md", "STATUS: READY\n")
+    write(tmp_path, ".factory/docs/j/rounds/1/review.md", REVIEW)
     return tmp_path
 
 
@@ -184,20 +184,20 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write(root, "tests/test_app.py", TESTS)
     write(root, "tests/conftest.py", "import pytest\n\n\ndef pytest_configure(config: pytest.Config) -> None:\n"
           '    for m in ("greeting: x", "slow: x"):\n        config.addinivalue_line("markers", m)\n')
-    write(root, "docs/j/design.md", "SPEC: j\n\n## Performance SLA\n" + LOAD + "\n## Deployment\nSTART api: "
+    write(root, ".factory/docs/j/design.md", "SPEC: j\n\n## Performance SLA\n" + LOAD + "\n## Deployment\nSTART api: "
                                     "uv run main.py\n")
     from factory import job_mod
     job = load(root)
     job_mod.set_baseline(root, job)
     job["limits"] = {"tests": 50, "seconds": 60, "load": True}
-    write(root, "factory/jobs/j/job.json", json.dumps(job))
+    write(root, ".factory/jobs/j/job.json", json.dumps(job))
     return root
 
 
 def final(root: Path) -> tuple[int, str]:
     res = subprocess.run([sys.executable, str(CHECKS), "--final", "j"], cwd=root, capture_output=True, text=True,
                          encoding="utf-8")
-    return res.returncode, (root / "docs/j/rounds/1/final.md").read_text(encoding="utf-8")
+    return res.returncode, (root / ".factory/docs/j/rounds/1/final.md").read_text(encoding="utf-8")
 
 
 CAUGHT = {"file": "app/main.py", "old": "n <= LIMIT", "new": "True", "test": "test_risk_limit"}
@@ -246,7 +246,7 @@ def test_risk_the_clean_copy_holds_only_what_git_would(tmp_path: Path) -> None:
     import checks
     from factory import git
     root = tmp_path / "repo"
-    for rel in ("app/main.py", "local.yaml", "factory/x.txt", ".venv/y.txt"):
+    for rel in ("app/main.py", "local.yaml", ".factory/x.txt", ".venv/y.txt"):
         write(root, rel, "x\n")
     write(root, ".gitignore", "local.yaml\n.venv/\n")
     git(root, "init", "-q")

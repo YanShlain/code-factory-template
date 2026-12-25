@@ -32,7 +32,7 @@ BUG = "- [ ] api | app/main.py | the limit is off by one | test: test_risk_x\n"
 @pytest.fixture
 def ws(tmp_path: Path) -> Path:
     finished(tmp_path, "review")
-    write(tmp_path, "docs/j/build-api.md", "STATUS: READY\n")
+    write(tmp_path, ".factory/docs/j/build-api.md", "STATUS: READY\n")
     return tmp_path
 
 
@@ -59,22 +59,22 @@ def move(root: Path, to: str) -> dict[str, Any]:
 
 def review(root: Path, tasks: str, disputes: str = "", *broken: dict[str, str]) -> None:
     n = load(root)["round"]
-    write(root, f"docs/j/rounds/{n}/review.md",
+    write(root, f".factory/docs/j/rounds/{n}/review.md",
           f"VERDICT: CHANGES\nFIX_IN: api\n\n## Tasks\n{tasks}\n{disputes}\n{HEADINGS}")
     if broken:
-        write(root, f"docs/j/rounds/{n}/breaks.json", json.dumps(broken))
+        write(root, f".factory/docs/j/rounds/{n}/breaks.json", json.dumps(broken))
 
 
 def approve(root: Path) -> None:
     n = load(root)["round"]
-    write(root, f"docs/j/rounds/{n}/arbiter.md", "DECISION: APPROVED\nSUBJECT: dispute\n")
+    write(root, f".factory/docs/j/rounds/{n}/arbiter.md", "DECISION: APPROVED\nSUBJECT: dispute\n")
     entry(root)
     ok(run(root, "approve-tests", "j"))
 
 
 def pass_gate(root: Path) -> None:
     job = load(root)
-    write(root, f"docs/j/rounds/{job['round']}/checks.md",
+    write(root, f".factory/docs/j/rounds/{job['round']}/checks.md",
           f"GATE: PASS\nSOURCE_SHA: {common.source_sha(root, job)}\n")
 
 
@@ -96,7 +96,7 @@ def test_example_a_task_that_needs_no_test_goes_to_the_builder(ws: Path) -> None
 
 
 def test_example_a_document_task_needs_no_test(ws: Path) -> None:
-    review(ws, "- [ ] design | docs/j/design.md | old name\n"
+    review(ws, "- [ ] design | .factory/docs/j/design.md | old name\n"
                "- [ ] api | app/main.py | unclear name | test: none, only a name\n")
     ok(run(ws, "advance", "j", "build"))
 
@@ -181,8 +181,8 @@ def test_edge_a_new_test_may_be_named_before_it_exists(ws: Path) -> None:
 
 def test_example_a_test_that_missed_a_bug_in_the_final_check_is_a_test_only_round(ws: Path, proofs: list[Any]) -> None:
     set_job(ws, stage="final")
-    write(ws, "docs/j/rounds/1/breaks.json", json.dumps([BREAK]))
-    write(ws, "docs/j/rounds/1/final.md", "FINAL: FAIL\nDISPUTE: test_risk_x - still passes\n")
+    write(ws, ".factory/docs/j/rounds/1/breaks.json", json.dumps([BREAK]))
+    write(ws, ".factory/docs/j/rounds/1/final.md", "FINAL: FAIL\nDISPUTE: test_risk_x - still passes\n")
     ok(run(ws, "advance", "j", "tests"))
     approve(ws)
     assert move(ws, "build")["stage"] == "gate"
@@ -191,8 +191,8 @@ def test_example_a_test_that_missed_a_bug_in_the_final_check_is_a_test_only_roun
 
 def test_edge_a_final_check_that_failed_in_the_code_too_starts_the_builder(ws: Path, proofs: list[Any]) -> None:
     set_job(ws, stage="final")
-    write(ws, "docs/j/rounds/1/breaks.json", json.dumps([BREAK]))
-    write(ws, "docs/j/rounds/1/final.md", "FINAL: FAIL\nFAILED_IN: api\nDISPUTE: test_risk_x - still passes\n")
+    write(ws, ".factory/docs/j/rounds/1/breaks.json", json.dumps([BREAK]))
+    write(ws, ".factory/docs/j/rounds/1/final.md", "FINAL: FAIL\nFAILED_IN: api\nDISPUTE: test_risk_x - still passes\n")
     ok(run(ws, "advance", "j", "tests"))
     approve(ws)
     assert move(ws, "build")["stage"] == "build"
@@ -203,7 +203,7 @@ def test_risk_a_failed_gate_ends_the_short_way(ws: Path, proofs: list[Any]) -> N
     ok(run(ws, "advance", "j", "tests"))
     approve(ws)
     move(ws, "build")
-    write(ws, "docs/j/rounds/2/checks.md", "GATE: FAIL\n")
+    write(ws, ".factory/docs/j/rounds/2/checks.md", "GATE: FAIL\n")
     ok(run(ws, "advance", "j", "build"))
     assert load(ws)["stage"] == "build" and "test_only" not in load(ws)
 
@@ -213,8 +213,8 @@ def test_edge_the_short_way_survives_the_round_limit(ws: Path, proofs: list[Any]
     review(ws, "- none\n", WEAK, BREAK)
     ok(run(ws, "advance", "j", "tests"))
     assert load(ws)["stage"] == "needs-human"
-    write(ws, "factory/note.txt", "one more round")
-    ok(run(ws, "resume", "j", "tests", "--file", str(ws / "factory/note.txt")))
+    write(ws, ".factory/note.txt", "one more round")
+    ok(run(ws, "resume", "j", "tests", "--file", str(ws / ".factory/note.txt")))
     assert str(Path(f"rounds/{CONFIG['max_rounds']}/review.md")) in next_action(ws)["prompt"]
     approve(ws)
     assert move(ws, "build")["stage"] == "gate"
@@ -223,7 +223,7 @@ def test_edge_the_short_way_survives_the_round_limit(ws: Path, proofs: list[Any]
 def test_edge_a_rejected_dispute_takes_the_usual_way(ws: Path) -> None:
     review(ws, "- none\n", WEAK, BREAK)
     ok(run(ws, "advance", "j", "tests"))
-    write(ws, "docs/j/rounds/2/arbiter.md", "DECISION: REJECTED\nSUBJECT: dispute\n")
+    write(ws, ".factory/docs/j/rounds/2/arbiter.md", "DECISION: REJECTED\nSUBJECT: dispute\n")
     entry(ws)
     ok(run(ws, "reject-tests", "j"))
     job = load(ws)

@@ -10,7 +10,7 @@ skills:
 You finish one solved interview problem and prepare the candidate for the deep-dive questions.
 Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: short, plain, nothing speculative.
 
-The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
+The prompt's first line names the job folder (`.factory/docs/<job>/`), the solution folder, the workspace
 root and the kind. Read `brief.md`, `requirements.md`, `plan.md`, `design.md`, `tests.md`, the
 build file(s), the last round's `checks.md`, `review.md`, `final.md` and `package.md` (if any),
 `progress.md`, and the code. Do not edit code or tests.
@@ -59,12 +59,12 @@ whole file with this project's README.
   - how to use it: an example call or user flow
   - how to run the tests per service
   - a short architecture note
-  - a link to `docs/<job>/` (design, walkthrough, progress)
+  - `## Configuration` and `## API`: write only the two headings (leave one out when the design document doesn't have
+    it). job.py copies the text from the design document, so whatever you write under them is replaced
+  - a link to the design document (its path is in the prompt). Never a link to `.factory/`: it is not in git
 - Requirements: tool versions (Python, uv, Node, Docker).
 
-  - a link to `docs/TEST_MAP.md` (which test and which code cover each requirement)
-
-In this job's table in `docs/TEST_MAP.md`, fill a fourth column, `Code`: the `path:line` that
+In this job's table in `.factory/TEST_MAP.md`, fill a fourth column, `Code`: the `path:line` that
 implements each requirement or handles each failure mode. Change nothing else there.
 
 ## 3. `AGENTS.md` and `CLAUDE.md` (workspace root)
@@ -73,15 +73,16 @@ Every cycle (the first build, a change request, a regate after the user's own ed
 so update walkthrough.md each time (the factory checks), and read README.md, AGENTS.md (if present) and
 CLAUDE.md against what this version and round changed. Edit only what is missing or wrong: a correct file
 stays as it is. Take install and run commands from the code and the build files, not from design.md. The
-other files in `docs/<job>/` are locked: never edit them; name a mistake there in your reply. The one exception is
-`design.md`: when a fix made a sentence of it wrong (a route, a name, a setting), correct that sentence to match the
+other files in `.factory/docs/<job>/` are locked: never edit them; name a mistake there in your reply. The one exception is
+`design.md`: its `## Configuration` and `## API Contract` are what readers get, so check them against the code. When a
+fix made a sentence of it wrong (a route, a name, a setting), correct that sentence to match the
 code and change nothing else. Its `START` and `LOAD` lines and its failure modes stay as they are (job.py checks).
 If the code does something that requirements.md doesn't allow, don't describe it as designed: name it in your reply.
 
 Update AGENTS.md's section for this job: final layout, commands, and anything the implementation
-added. It must mention `docs/<job>`. CLAUDE.md says that code or test changes to this app go through
+added. It must mention the design document. AGENTS.md also says that code or test changes to this app go through
 `/code-factory fix` (small) or `/code-factory followup` (a requirement change), and `/code-factory rescan`
-after work outside the factory; job.py checks for `/code-factory fix`. Make sure `CLAUDE.md` contains the line `@AGENTS.md`;
+after work outside the factory; job.py checks for `/code-factory fix`. `CLAUDE.md` needs only the line `@AGENTS.md`;
 add it if missing and keep the rest.
 
 ## Existing repo (prompt says `Layout: existing` / `EXISTING REPO`)
@@ -92,12 +93,13 @@ For the report in an existing repo:
 - README.md and CLAUDE.md already exist: update them in place. Keep their structure and
   content; add or update only what this job changed (new endpoints, UI features, commands,
   env vars) in the sections where that information already lives.
-- Both must mention `docs/<job>/` (where the design and walkthrough are); job.py checks this.
+- Both must mention the design document; job.py checks this. Update their configuration and API sections yourself,
+  from the design document: nothing is copied in an existing repo.
 - Do not create AGENTS.md or add `@AGENTS.md`; if AGENTS.md exists, update it the same way.
 
 ## Docs request (prompt says `DOCS REQUEST`)
 
-Do only what the request file asks, in README.md, walkthrough.md, `docs/DESIGN.md`, AGENTS.md or
-CLAUDE.md. Never change code or tests (job.py checks). Reply `REPORT: docs - <what changed>`.
+Do only what the request file asks, in README.md, walkthrough.md, AGENTS.md, CLAUDE.md or the
+`## Design decisions` of the design document. Its other sections are written from the working documents. Never change code or tests (job.py checks). Reply `REPORT: docs - <what changed>`.
 
 Reply with one line: `REPORT: written walkthrough.md README.md AGENTS.md CLAUDE.md`.

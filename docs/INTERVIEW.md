@@ -18,8 +18,8 @@
 | Phase | What you do | What to show |
 |---|---|---|
 | Brief | `/code-factory <brief>` or a path to the brief file | |
-| Requirement discovery | Ask the interviewer the numbered functional questions, then show the non-functional table and ask them to confirm or correct it; reply with their answers ("defaults" accepts all defaults, except a choice that overrides the brief: answer that one yourself). Check the test limits row | `docs/<job>/requirements.md` |
-| Plan | Read `plan.md` aloud, including `## Skipped`: every skip needs the interviewer's OK; approve it or ask for changes | `plan.md` |
+| Requirement discovery | Ask the interviewer the numbered functional questions, then show the non-functional table and ask them to confirm or correct it; reply with their answers ("defaults" accepts all defaults, except a choice that overrides the brief: answer that one yourself). Check the test limits row | `.factory/docs/<job>/requirements.md` |
+| Plan | Read `plan.md` aloud, including `## Skipped`: every skip needs the interviewer's OK. Go through the list of tests and drop, add or change rows; approve it or ask for changes | `plan.md` |
 | Spec and tests | Explain the design while the agents work | `design.md`, `workplan.md`, `briefing.md`, `AGENTS.md` |
 | Build and gate | Watch the board; read the gate results | `rounds/N/checks.md`, browser screenshots |
 | Review | Walk through "Critical logic to audit" in the code yourself | `rounds/N/review.md` |
@@ -38,6 +38,6 @@ Time savers:
 
 ## After
 
-- Commit and push. Share the repo link: `README.md` explains how to run it and links the
-  design and walkthrough in `docs/<job>/`.
+- Commit and push. Share the repo link: `README.md` explains how to run it and links
+  `docs/DESIGN.md`. The walkthrough stays on your computer, in `.factory/docs/<job>/`.
 - Note what slowed you down or confused you. It is the best input for improving the factory.

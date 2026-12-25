@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from factory import SCRIPTS, load, new_job, next_action, ok, refused, run, write
+from factory import DECISIONS, PLAN, SCRIPTS, load, new_job, next_action, ok, refused, run, write
 
 GOOD = """DECISION: ACCEPT
 TITLE: Greeter
@@ -16,7 +16,7 @@ STACK: Python
 SERVICES: api:python
 STORAGE: none
 DEPLOY: local
-TEST_LIMITS: 50 tests, 60 seconds, load check yes
+TEST_LIMITS: 40 cases, 60 seconds, load check yes
 
 ## Brief trace
 | Brief sentence | Covered by |
@@ -48,16 +48,15 @@ TEST_LIMITS: 50 tests, 60 seconds, load check yes
 @pytest.fixture
 def ws(tmp_path: Path) -> Path:
     new_job(tmp_path, "intake", kind=None, services=[])
-    write(tmp_path, "docs/j/plan.md", "plan\n")
-    write(tmp_path, "docs/j/requirements.md", GOOD)
-    write(tmp_path, "docs/DESIGN.md", "# Design decisions and trade-offs\n\n- **English only** (FR-1).\n"
-                                      "  - Chosen: English.\n")
+    write(tmp_path, ".factory/docs/j/plan.md", PLAN)
+    write(tmp_path, ".factory/docs/j/requirements.md", GOOD)
+    write(tmp_path, "docs/DESIGN.md", DECISIONS)
     return tmp_path
 
 
 def change(ws: Path, old: str, new: str) -> None:
     assert old in GOOD
-    write(ws, "docs/j/requirements.md", GOOD.replace(old, new))
+    write(ws, ".factory/docs/j/requirements.md", GOOD.replace(old, new))
 
 
 def accept(ws: Path) -> None:
@@ -110,7 +109,7 @@ def test_edge_several_domains(ws: Path) -> None:
     assert load(ws)["domain"] == ["proxy", "worker"]
 
 
-@pytest.mark.parametrize("text", [None, "# Something else\n", "# Design decisions and trade-offs\n"])
+@pytest.mark.parametrize("text", [None, "# Something else\n", "## Design decisions\n\n- **English only.** Simple.\n"])
 def test_risk_answers_without_a_logged_decision_are_refused(ws: Path, text: str | None) -> None:
     if text is None:
         (ws / "docs/DESIGN.md").unlink()
@@ -121,9 +120,9 @@ def test_risk_answers_without_a_logged_decision_are_refused(ws: Path, text: str 
 
 def test_example_questions_need_an_importance(ws: Path) -> None:
     q = GOOD.replace("DECISION: ACCEPT", "DECISION: NEEDS-INFO")
-    write(ws, "docs/j/requirements.md", q + "\n## Questions\n### Functional\n1. Which names are valid?\n")
+    write(ws, ".factory/docs/j/requirements.md", q + "\n## Questions\n### Functional\n1. Which names are valid?\n")
     refused(run(ws, "advance", "j", "needs-info"), "High")
-    write(ws, "docs/j/requirements.md", q + "\n## Questions\n### Functional\n1. **High** Which names are valid?\n")
+    write(ws, ".factory/docs/j/requirements.md", q + "\n## Questions\n### Functional\n1. **High** Which names are valid?\n")
     ok(run(ws, "advance", "j", "needs-info"))
 
 
@@ -138,7 +137,7 @@ def test_example_intake_gets_the_checklists(ws: Path) -> None:
     ("- Login: small app. `Proposed`: ask the interviewer", False),
 ])
 def test_risk_a_skip_nobody_approved_is_refused(ws: Path, line: str, accepted: bool) -> None:
-    write(ws, "docs/j/plan.md", f"# Plan\n\n## Skipped\n{line}\n")
+    write(ws, ".factory/docs/j/plan.md", PLAN.replace("- Docker: runs locally only. approved by the interviewer", line))
     if accepted:
         accept(ws)
     else:

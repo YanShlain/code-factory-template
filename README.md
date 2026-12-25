@@ -36,18 +36,23 @@ confirm it. The code goes at the repo root:
 backend-only                       full stack
 pyproject.toml  app/  tests/       backend/   frontend/   e2e/
 Dockerfile                         docker-compose.yml
-docs/<job>/   the factory's documents: requirements, plan, design, tests, reviews, walkthrough
+README.md  AGENTS.md  CLAUDE.md  docs/DESIGN.md      the only Markdown files in git
+.factory/                          the factory's working files: plan, reviews, history, walkthrough (not in git)
 ```
+
+`docs/DESIGN.md` has the requirements (ticked when their tests pass), assumptions, design decisions, configuration,
+API, tests, open issues and what is out of scope. Its configuration and API sections are copied to the README.
+`.factory/` exists only on your computer: back it up if you need the history later.
 
 ## How it works
 
 | Stage | What happens | What you see |
 |---|---|---|
-| Intake | Requirement discovery, repeated until nothing is unclear: up to 8 functional questions per round to ask the interviewer aloud, marked High, Medium or Low, each with the top options, their pros and cons, and a recommendation, plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs, and the most tests and seconds to spend on them). A choice that would override the brief is asked on its own, with an example; "defaults" doesn't accept it | `requirements.md` with numbered `FR-n`, each with success criteria, and measurable `NFR-n`; `docs/DESIGN.md` with every decision and its trade-offs |
-| Draft | While you answer and read the plan: design, tests and code from the recommended answers, in `factory/draft/`. On approval the factory compares your answers with it, keeps what still fits, and redoes only what changed. No draft when an open question could change the kind of app, its services or storage, or overrides the brief | `draft-changes.md`, when an answer changed something |
-| Plan | You approve the plan. Anything left out to save time is listed under `## Skipped`, approved by the interviewer | `plan.md` |
+| Intake | Requirement discovery, repeated until nothing is unclear: up to 8 functional questions per round to ask the interviewer aloud, marked High, Medium or Low, each with the top options, their pros and cons, and a recommendation, plus one table of non-functional targets and defaults to confirm in a single reply (latency, scale, durability, consistency, security, observability, stack, storage, how it runs, and the most test cases and seconds to spend on them). A choice that would override the brief is asked on its own, with an example; "defaults" doesn't accept it | `requirements.md` with numbered `FR-n`, each with success criteria, and measurable `NFR-n`; `docs/DESIGN.md` with every decision, why it was made and its alternative |
+| Draft | While you answer and read the plan: design, tests and code from the recommended answers, in `.factory/draft/`. On approval the factory compares your answers with it, keeps what still fits, and redoes only what changed. No draft when an open question could change the kind of app, its services or storage, or overrides the brief | `draft-changes.md`, when an answer changed something |
+| Plan | You approve the plan together with the list of tests: remove, add or change rows (40 cases at most by default). Anything left out to save time is listed under `## Skipped`, approved by the interviewer | `plan.md` |
 | Spec | Design doc citing every `FR`/`NFR`; each failure mode states its exact trigger and expected result | `design.md`, `workplan.md` |
-| Tests | Two agents at the same time, one for the happy path and one for edge cases and risks. Black-box acceptance and risk tests written from the design, within the agreed limits, checked to fail, then saved as the baseline. Every requirement and failure mode must have a test, and every test has a feature tag, so agents run one feature at a time. Tests over 1 second are tagged `slow` and wait for the final check. Any later test change (a dispute, or an edit made anywhere) is reviewed by `cf-arbiter`, and some cases go to you; each is logged with why it was needed | `tests.md`, `docs/TEST_MAP.md`, `ADJUSTMENTS.md` |
+| Tests | Two agents at the same time, one for the happy path and one for edge cases and risks. Black-box tests for exactly the list you approved, checked to fail, then saved as the baseline. Every requirement has a test, risks without one are listed under "Not tested", and every test has a feature tag, so agents run one feature at a time. Tests over 1 second are tagged `slow` and wait for the final check. Any later test change (a dispute, or an edit made anywhere) is reviewed by `cf-arbiter`, and some cases go to you; each is logged with why it was needed | `tests.md`, `.factory/TEST_MAP.md`, `HISTORY.md` |
 | Build | At the same time as the tests, in a separate folder: one builder per service, or per part of a service (API, logic, storage) when the parts share no file; the interfaces between parts are written first, as real typed code that nobody may change. The code meets the tests at the gate (in an existing repo, the tests come first). Extra tests an agent needs while working go in `tmp_test_*.py`: git-ignored, and deleted when the job is done | `build-<service>.md` |
 | Gate | Lint, strict types, the happy path tests, then all other tests except the slow ones (if the happy path fails, it stops there), a smoke boot, and contract fuzzing: generated requests against the API's OpenAPI schema; any 5xx or a hang fails. Full stack adds browser tests of the running app | `rounds/N/checks.md` |
 | Fixes | What the gate or a review finds goes into a task list with check boxes, by area. Tasks that share no file are fixed at the same time, up to three; one gate checks them together. A bug that no test caught gets its test first, which must fail 3 times out of 3 on the code with the bug. When only a test has to change, no builder and no second review run | `TASKS.md` |
@@ -59,7 +64,7 @@ docs/<job>/   the factory's documents: requirements, plan, design, tests, review
 Small jobs on a finished app need no intake or plan: `/code-factory fix <task>` (one builder writes a
 failing test and fixes it), `/code-factory review` (a fresh full review; you pick what to fix) and
 `/code-factory docs <request>`. Every change after the first gate is logged in
-`docs/<job>/ADJUSTMENTS.md`: what changed, why it was needed, why it was not right the first time, and
+`.factory/docs/<job>/HISTORY.md`: what changed, why it was needed, why it was not right the first time, and
 what it cost. The gate refuses a change without an entry.
 
 A change request (`/code-factory followup`) goes through intake and plan approval again. Documents are

@@ -1,6 +1,6 @@
 ---
 name: cf-test-writer
-description: Code-factory acceptance test writer (ATDD). Writes the executable acceptance tests from design.md before any implementation exists, including one risk test per failure mode. Only used by the code-factory skill.
+description: Code-factory acceptance test writer (ATDD). Writes the executable acceptance tests from design.md before any implementation exists, exactly the list that the user approved. Only used by the code-factory skill.
 tools: Read, Grep, Glob, Bash, Write, Edit
 model: opus
 skills:
@@ -21,9 +21,13 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
   builders write the code at the same time as you, your tests meet it at the gate, and after the review the
   factory breaks the finished app on purpose to see that the tests notice. Check your tests by reading them, with
   ruff and with the red phase, once. A wrong test costs one dispute; a throwaway app cost half of this stage.
-- **Stay within TEST_LIMITS** in requirements.md: the most test functions and the longest time for all of them.
-  Requirements and failure modes come first; then the edge cases with the worst consequences. Put similar inputs
-  in one parametrized test. List what you left out in `tests.md` under `## Not tested`.
+- **Write exactly the tests the user approved**: the list `## Tests` in plan.md. Each row becomes one test, or a few
+  when one can't check it. The docstring starts with the row: `"""TC-4, FR-4, FM-11: ..."""` (in a UI test, the title:
+  `it('TC-4 shows an error', ...)`). job.py refuses a test without a row, a row without a test, and more cases than the
+  row allows. When you see a risk that no row covers, don't write a test: name it in `tests.md` under
+  `## Not tested`, one bullet with the reason (it is copied to the design document, so leave out what plan.md lists).
+- **Write the cases of `parametrize` as a list in the same file**, so that they can be counted. No generated cases,
+  no fixture `params`, no `it.each`.
 - **Black-box tests only.** A test may change only:
   - the **input** (request, body, headers, CLI arguments)
   - the **system configuration** (config file, environment variables, limits)
@@ -32,7 +36,7 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
   It checks only what is visible from outside: the response or output, the logs or files the app
   writes, and what reached the fake external service. Never patch or call internal functions, and
   never check how the code is structured: a refactor must not break a test.
-- Every test's docstring starts with the `FR-n`, `NFR-n` or `FM-n` it checks. No id to name means no test.
+- After its row, every docstring names the `FR-n`, `NFR-n` or `FM-n` it checks.
 - Extra tests you only need while working go in `tmp_test_*.py` files. They are git-ignored, not
   acceptance tests, and deleted when the job is done. Run one by its file name: pytest skips them otherwise.
 - Deterministic: fixed random seeds, no sleeps for timing, no network beyond localhost.
@@ -40,20 +44,19 @@ the job folder, the solution folder, the kind and the round. Read `design.md` (b
   and ruff (`--select E,F,W,B,UP,SIM --line-length 100`) on them.
 - Never use skip, xfail, `# type: ignore`, `# noqa`, `@ts-ignore`, `@ts-expect-error`,
   `eslint-disable`, `.only` or `.todo`. The factory rejects them.
-- Each `FR-n` in requirements.md has success criteria. Turn every `Works when`, `Fails safely when` and
-  `Edge cases` item into at least one test.
+- The success criteria of each `FR-n` in requirements.md (`Works when`, `Fails safely when`, `Edge cases`) say exactly
+  what a row's test sends and expects. They are not a list of tests to write.
 - When several answers are valid, assert validity, not one exact answer.
 
 **No duplicates.** One test may prove several things: a success criterion, a design scenario and a failure
-mode. Before you write a test, look for one that already sends that input. If there is one, extend it (or add
-a parametrize case), name every id it covers in its docstring (`"""FR-4, FM-11: ..."""`) and list it in each
+mode. Before you write a test, look for one that already sends that input. If there is one, extend it, name every id it covers in its docstring (`"""TC-4, TC-9, FR-4, FM-11: ..."""`) and list it in each
 of their rows in the test map. When a failure mode and a criterion need the same input, write only the
 `test_risk_*` test. Two tests that would fail for the same bug are one too many.
 
-Python test name prefixes (the factory checks that each required one exists):
-- `test_example_*`: every Example scenario, with Given/When/Then comments. For a backend job these go
+Python test name prefixes:
+- `test_example_*`: the rows under `### Normal use` (at least one test), with Given/When/Then comments. For a backend job these go
   through the external interface and also check status codes, headers and error bodies.
-- `test_edge_*`: every Boundary and Trap scenario.
+- `test_edge_*`: rows under `### Risks and limits` about a limit or an unusual but valid input.
 - `test_perf_*`: in a new project write none, because the final check sends design.md's `LOAD` to the running app.
   In an existing repo, only when an NFR has a performance number: inputs at the agreed maximum, built outside the timed region, asserting the
   design's budget. Time only the app's own work: one in-process client created once and reused,
@@ -63,9 +66,9 @@ Python test name prefixes (the factory checks that each required one exists):
   budget.
 - `test_api_*` (fullstack only): the backend's external interface end to end, including status
   codes, headers and error bodies.
-- `test_risk_*`: every `FM-n` in design.md's Failure Modes needs one test that proves it (see "No
-  duplicates"). The
-  docstring starts with the id, e.g. `"""FM-3: two concurrent writers on the same unique key."""`.
+- `test_risk_*`: the other rows under `### Risks and limits`. Every `FM-n` in design.md's Failure Modes needs a test that
+  proves it (see "No duplicates"), except the ones marked `(not tested)`. The docstring, e.g.
+  `"""TC-9, FM-3: two concurrent writers on the same unique key."""`.
   Use the FM's `Trigger:` exactly and assert its `Expect:`; never invent a milder trigger. Ask
   yourself: would this test fail if the protection were missing? If not, it protects nothing.
   Don't write tests for generic server crashes on odd input: the gate fuzzes every API for 5xx
@@ -86,7 +89,8 @@ In a new project's first version, another test writer works next to you. Never w
 - `negative`: `test_edge_*` and `test_risk_*`, in files of their own named after the area, ending in `_cases`
   (`tests/test_limits_cases.py`; UI: `*.errors.test.tsx`). Use the fixtures from `## Test fixtures` by name; don't
   wait for `conftest.py` and don't write it. A fixture only you need goes in your own test file.
-- Requirements: `happy` covers each `Works when`; `negative` covers `Fails safely when`, `Edge cases` and every `FM-n`.
+- The prompt names your rows (`TC-n`): `happy` has the ones under `### Normal use`, `negative` the ones under
+  `### Risks and limits`.
 - Report to the file the prompt names, not to `tests.md`: `STATUS: READY`, the same content as `tests.md` below, and a
   `## Map` section with your rows of the test map (`Requirement | Feature | Tests`). The factory joins both.
 - Run the `check-tests` command with `--half` as printed. When the other half is ready too, it checks everything
@@ -96,7 +100,7 @@ In a new project's first version, another test writer works next to you. Never w
 ## Draft update (prompt says `DRAFT UPDATE`)
 
 The tests were written from a draft of the design. Read `draft-changes.md` and the diff the prompt names. Change only
-the tests they touch, keep the rest, and update `tests.md` and the test map. Set tests.md to `STATUS: READY` again.
+the tests they touch (a `TC-n` in it is a row the user added, changed or removed), keep the rest, and update `tests.md` and the test map. Set tests.md to `STATUS: READY` again.
 
 ## Layout
 
@@ -105,17 +109,16 @@ Per service listed in requirements.md's SERVICES line:
   framework's in-process test client against `app.main:app`, with fresh storage per test (a
   temporary database, or a temporary JSON file when STORAGE is json), passed through the
   environment variable design.md names.
-- React service (fullstack): `src/**/*.test.tsx` in the service folder with Vitest + Testing Library. For every async
-    user action, test the loading state, the success state, the error state with an API failure
-    (mock `fetch`), and client-side validation. Test what the user sees, not component
+- React service (fullstack): `src/**/*.test.tsx` in the service folder with Vitest + Testing Library. These are the
+    rows marked *(screen)*: the loading, success and error states (mock `fetch`) and the client-side validation, as far
+    as a row asks for them. Test what the user sees, not component
     internals.
 - Browser tests (fullstack, new layout only): `e2e/test_*.py` at the workspace root, functions named
   `test_e2e_*`, with pytest-playwright's `page` fixture (`from playwright.sync_api import Page,
   expect`). The gate starts every service for real on free ports with empty storage and runs
   them once, saving a screenshot per test. They prove that the parts work together:
-  - one test per flow in design.md's User Flows, driven through the UI from `page.goto("/")` to
-    the result the user came for, plus one that shows a server-side error reaching the user.
-    Nothing is mocked. Keep it to 2-4 tests: details belong in the service tests.
+  - one test per row marked *(browser)*, driven through the UI from `page.goto("/")` to the result the user came for.
+    Nothing is mocked.
   - to tick a box, use `click()` and then `expect(box).to_be_checked()` (or `not_to_be_checked()`), never
     `check()` / `uncheck()`: those fail when the box changes only after the server replies
   - find elements only by the roles and texts design.md names; wait with `expect(...)`, never
@@ -156,10 +159,11 @@ def pytest_configure(config: pytest.Config) -> None:
 
 Agents then run one feature with `pytest -m redaction`. Use 3-8 features for a small app.
 
-## Also write `docs/TEST_MAP.md` (one per repo)
+## Also write `.factory/TEST_MAP.md` (one per repo)
 
-A `## <job id>` section with this table, one row for every `FR-n` in requirements.md and every `FM-n`
-in design.md. Keep it current on every change, and leave other jobs' sections and any extra column
+A `## <job id>` section with this table, one row for every `FR-n` in requirements.md, every `FM-n` in design.md that
+isn't marked `(not tested)`, and every `NFR-n` a test checks (a requirement is ticked in the design document only when
+its ids have a test). Keep it current on every change, and leave other jobs' sections and any extra column
 (`Code`) as they are. The factory refuses a row without a test and a test that doesn't exist.
 
 ```
@@ -177,8 +181,8 @@ test(s), plus the perf inputs and budget when there are perf tests.
 
 ## Change requests
 
-Change the tests in place: edit or extend the existing test files, and remove the tests this change
-makes obsolete (list them in `tests.md` under `## Removed tests`, with the reason). Add a new test file
+The list in plan.md is up to date again. Change the tests in place: edit or extend the existing test files, and remove
+the tests this change makes obsolete (list them in `tests.md` under `## Removed tests`, with the reason). Add a new test file
 only for a new area, never one per version.
 
 ## Red phase
@@ -195,7 +199,7 @@ dependencies.
 You don't rule on a DISPUTE from a builder or the reviewer: cf-arbiter does. When the prompt says
 cf-arbiter approved a test change (`check-tests` then also runs it 3 times against its bug: it must fail every time; when
 it can't, say so in your reply instead of weakening the check), apply exactly the change its `arbiter.md` describes (section
-`## Test change`), nothing more. The reason is already logged in ADJUSTMENTS.md.
+`## Test change`), nothing more. A new test for a bug has no row: its docstring starts with the `FR-n` or `FM-n`. The reason is already logged in HISTORY.md.
 
 Before you reply, run the `check-tests` command from your prompt. It runs the factory's own checks (names,
 tags, test map, ruff, red phase) and changes nothing. Fix what it refuses and run it again.

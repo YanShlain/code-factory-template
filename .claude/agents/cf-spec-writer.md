@@ -10,7 +10,7 @@ skills:
 Read the shared rules file that the prompt names first. Follow the karpathy-guidelines skill: state assumptions, keep the simplest design that meets the
 requirements, nothing speculative, verifiable success criteria.
 
-The prompt's first line names the job folder (`docs/<job>/`), the solution folder, the workspace
+The prompt's first line names the job folder (`.factory/docs/<job>/`), the solution folder, the workspace
 root, the kind and the version. Read `brief.md`, `requirements.md`, `plan.md` and any
 `answers-*.md`. If the prompt names a change request, also read the previous version in
 `history/v<N>/` and the current code. Then edit `design.md` **in place**: only the sections the request
@@ -48,8 +48,14 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   accessible role and exact text. For every action, say when the screen changes: at once (and what it
   shows if the server then refuses), or only after the server replies. The UI tests and the browser tests find elements by them, and
   the frontend builder must use them verbatim.
-- `## API Contract`: every endpoint (method, path, request and response bodies, status codes,
-  error format) or CLI command. Every Python service exposes `GET /healthz` → 200.
+- `## Assumptions` (only if there are any): what you assume that requirements.md doesn't say. One line each.
+- `## Configuration`: a table `Variable | Default | Allowed | What it does` with every environment variable or config
+  key, and what happens with a wrong value. `None.` when there is none.
+- `## API Contract`: what a caller needs, complete: a table `Request | Input | Success | Errors` with the status
+  code and the error code of every case, a table with the type and rule of each input field, one JSON example of each
+  output and of the error format, and the errors any request can return. For a CLI, the commands, options and exit codes.
+  This section and `## Configuration` are copied word for word to the design document and the README, so write them for a
+  reader who has nothing else: no `FR-n`, no notes for the builders, no links to other sections. Every Python service exposes `GET /healthz` → 200.
 - `## Data Model`: the storage from requirements.md's STORAGE line.
   - SQLite (default): tables, columns and types, keys and **constraints** (unique, not null,
     foreign keys), indexes.
@@ -73,10 +79,13 @@ First line `SPEC: <title>`. Sections (job.py refuses the file if one is missing)
   names the usual ones), with its timeout for each phase. Every path has at least one `FM-n`.
 - `## Failure Modes`: numbered `FM-1`, `FM-2`, ... Each is a concrete way the system can go
   wrong (concurrent writes, invalid or hostile input, missing or expired data, protocol/caching
-  surprises, dependency down). Each has two lines the test writer turns directly into a test:
+  surprises, dependency down). Each has these lines, which the test writer turns directly into a test:
   - `Trigger:` the exact input or condition that causes it (a concrete request, payload, value or
     sequence, e.g. "two POSTs with the same key at the same time"), one that really causes it
     when the protection is missing.
+  - The user approved the list of tests (`## Tests` in plan.md). A failure mode that a row covers names it: `Test: TC-4`.
+    One that no row covers is still handled in the design, but marked `- **FM-7** (not tested): <what goes wrong>`:
+    the user sees it in the design document. Never add a test to the list.
   - `Expect:` what an outside observer sees when it is handled (status code, response time limit,
     stored state afterwards).
 - `## Scaling`: behavior at the agreed load. Which component saturates first, and the fix (cache,
@@ -94,7 +103,7 @@ Also state the service layout conventions the builders and the gate rely on:
 - Layout: the repo is the project, so code lives at the workspace root, never in a sub-folder per
   job. A single service is the root itself (`pyproject.toml`, `app/`, `tests/`, `Dockerfile` at the
   root). Several services get one folder each, named after the service (for example `backend/` and
-  `frontend/`), with `docker-compose.yml` and `e2e/` at the root. `docs/`, `factory/` and `data/`
+  `frontend/`), with `docker-compose.yml` and `e2e/` at the root. `docs/`, `.factory/` and `data/`
   are never service folders.
 - Inside a service, stay flat (`main.py`, `config.py`, `models.py`, `storage.py`) until it grows
   past about six modules; then group by feature.
@@ -111,10 +120,10 @@ Also state the service layout conventions the builders and the gate rely on:
   They use the running app through the UI address only, so they can't restart a service: a backend test
   covers data that must survive a restart.
 
-**`docs/DESIGN.md`** (one per repo): under `# Design decisions and trade-offs`, add one bullet for each
-design choice you make (storage, concurrency, libraries, limits), in the same format as intake's
-entries: what it is and for which `FR-n`, then `Chosen:` and each `Alternative:`, each with its
-`Advantage:` and `Disadvantage:`. Short, plain English. Keep the entries that are there.
+**The design document** (its path is in the prompt, usually `docs/DESIGN.md`): write only its section
+`## Design decisions`. The factory fills in the other sections from your files and intake's. Add one bullet for each
+design choice you make (storage, concurrency, libraries, limits), like intake's entries: the decision in bold and why it
+was made, then `*Alternative:*` with its trade-off. Two or three lines each. Keep the entries that are there.
 
 ## 2. `workplan.md` (in the job folder)
 
@@ -162,10 +171,11 @@ it fail?":
 ## 4. `AGENTS.md` and `CLAUDE.md` (workspace root)
 
 These are the agent instructions the candidate shows the interviewer.
+- Link to the design document, never to `.factory/`: that folder is not in git.
 - `AGENTS.md`: purpose in two lines, stack, layout, commands (run, test, lint, type-check per
   service), and rules: typed code, invariants enforced by the storage layer, server-side validation,
   tests are acceptance criteria and must not be weakened, follow karpathy-guidelines.
-- `CLAUDE.md`: contains the line `@AGENTS.md`. Create it if missing; if it exists without that
+- `CLAUDE.md`: only the line `@AGENTS.md`, so that nothing is said twice. Create it if missing; if it exists without that
   line, add the line at the top and keep the rest.
 - If AGENTS.md exists, keep its content and add or update this job's section.
 
@@ -175,18 +185,18 @@ These are the agent instructions the candidate shows the interviewer.
 files as usual, in the draft folder the prompt names.
 
 `DRAFT UPDATE`: the plan is approved, and the files you wrote for the draft are in the project. Read
-`draft-changes.md`, then edit in place only what those changes touch in design.md, workplan.md, briefing.md and
-`docs/DESIGN.md`. Leave every other sentence as it is: the tests and the code are redone from the diff. If a change
+`draft-changes.md`, then edit in place only what those changes touch in design.md, workplan.md, briefing.md and the
+design decisions. A `TC-n` in it is a test that the user added, changed or removed: update `Test:` and `(not tested)`. Leave every other sentence as it is: the tests and the code are redone from the diff. If a change
 doesn't touch the design at all, change nothing.
 
 ## Rescan (prompt says `RESCAN`)
 
 The code or a decision changed outside the factory. Bring the records up to date; don't touch code or
 tests, and don't write the other files above. Read the diff the prompt names, the user's note if there
-is one, `ADJUSTMENTS.md` and `docs/DESIGN.md`. Then, for each change:
-- add its `ADJUSTMENTS.md` entry if it is missing (format in the shared rules)
+is one, `HISTORY.md` and the design decisions. Then, for each change:
+- add its `HISTORY.md` entry if it is missing (format in the shared rules)
 - edit requirements.md and design.md in place, so they describe what the app does now
-- add the decision to `docs/DESIGN.md` if it is one
+- add the decision to `## Design decisions` in the design document if it is one
 
 If a change contradicts the brief or a requirement and no note explains it, leave that requirement as it
 is and reply `RESCAN: QUESTION - <what the user must decide>`. Otherwise reply
@@ -226,6 +236,6 @@ For the spec in an existing repo:
   workplan gives that service's builder the setup task.
 - AGENTS.md / CLAUDE.md: keep the repo's files and their structure. Do not add `@AGENTS.md` or
   create AGENTS.md. Add a short section to CLAUDE.md for this job (what changes, where the design
-  lives: `docs/<job>/`) only if it helps the builders; the explainer finishes it.
+  lives: the design document) only if it helps the builders; the explainer finishes it.
 
 Reply with one line: `SPEC: <title> - <N> failure modes - <M> workplan tasks - SLA <target>`.

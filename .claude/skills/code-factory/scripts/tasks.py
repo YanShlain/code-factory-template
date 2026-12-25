@@ -1,4 +1,4 @@
-"""The task queue: what a gate, review, final or package report found, as check boxes in docs/<job>/TASKS.md.
+"""The task queue: what a gate, review, final or package report found, as check boxes in .factory/docs/<job>/TASKS.md.
 
 job.py keeps the list in job.json and writes the file. Tasks that share no file are fixed at the same time.
 """
@@ -105,7 +105,7 @@ def add(root: Path, job: dict[str, Any], report: Path, fix_in: list[str]) -> Non
 
 def for_docs(t: Task) -> bool:
     """A correction of a document: builders may not edit those, so the explainer does it at the report."""
-    docs = (f"{CONFIG['docs_dir']}/", *CONFIG["root_doc_files"])
+    docs = (f"{CONFIG['docs_dir']}/", "docs/", str(CONFIG["test_map"]), *CONFIG["root_doc_files"])
     return bool(t["files"]) and all(f.startswith(docs) for f in t["files"])
 
 
@@ -156,7 +156,7 @@ def plan(root: Path, job: dict[str, Any], most: int) -> None:
 
 
 def note(report: Path) -> tuple[str, str]:
-    """A parallel builder's '## Adjustment: <what>' section, as (entry, problem). It goes to ADJUSTMENTS.md
+    """A parallel builder's '## Adjustment: <what>' section, as (entry, problem). It goes to HISTORY.md
     when all are done, so that two builders never write that file at the same time."""
     text = report.read_text(encoding="utf-8")
     m = re.search(r"^## Adjustment: *(\S.*?)[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
